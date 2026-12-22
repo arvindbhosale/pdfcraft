@@ -5,11 +5,13 @@ import com.arvindbhosale.pdfcraft.backup.DriveClient
 import com.arvindbhosale.pdfcraft.backup.DriveException
 import com.arvindbhosale.pdfcraft.data.Document
 import com.arvindbhosale.pdfcraft.data.Library
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.io.IOException
-import java.net.InetSocketAddress
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -30,35 +32,33 @@ class BackupTest {
 
     private val files = LinkedHashMap<String, Stored>()
     private var damage = false
-    private lateinit var server: HttpServer
+    private val server = MockWebServer()
     private lateinit var library: Library
     private lateinit var drive: DriveClient
 
     @Before
     fun start() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange -> exchange.use(::answer) }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = answer(request)
+        }
         server.start()
         library = Library(temporary.newFolder("library"))
-        drive = DriveClient("good", "http://127.0.0.1:${server.address.port}")
+        drive = DriveClient("good", "http://127.0.0.1:${server.port}")
     }
 
-    @After fun stop() = server.stop(0)
+    @After fun stop() = server.shutdown()
 
-    private fun answer(exchange: HttpExchange) {
-        val method = exchange.requestHeaders.getFirst("X-HTTP-Method-Override") ?: exchange.requestMethod
-        val path = exchange.requestURI.path
-        val query = exchange.requestURI.query.orEmpty()
-        val body = exchange.requestBody.readBytes()
+    private fun answer(request: RecordedRequest): MockResponse {
+        val method = request.getHeader("X-HTTP-Method-Override") ?: request.method
+        val url = request.requestUrl!!
+        val path = url.encodedPath
+        val query = url.query.orEmpty()
+        val body = request.body.readByteArray()
         val id = path.substringAfterLast('/')
-        fun reply(status: Int, bytes: ByteArray) {
-            exchange.sendResponseHeaders(status, bytes.size.toLong())
-            exchange.responseBody.write(bytes)
-        }
-        fun reply(json: JSONObject, status: Int = 200) = reply(status, json.toString().toByteArray())
-        when {
-            exchange.requestHeaders.getFirst("Authorization") != "Bearer good" ->
-                reply(JSONObject().put("error", JSONObject().put("message", "Invalid Credentials")), 401)
+        fun reply(json: JSONObject) = MockResponse().setBody(json.toString())
+        return when {
+            request.getHeader("Authorization") != "Bearer good" ->
+                reply(JSONObject().put("error", JSONObject().put("message", "Invalid Credentials"))).setResponseCode(401)
             path == "/session" -> {
                 val stored = files.getValue(query)
                 stored.bytes = if (damage) body.copyOf(body.size - 1) else body
@@ -66,12 +66,11 @@ class BackupTest {
             }
             path.startsWith("/upload/") -> {
                 val target = if (method == "PATCH") id.also { merge(it, body) } else create(body)
-                exchange.responseHeaders.add("Location", "http://127.0.0.1:${server.address.port}/session?$target")
-                reply(200, ByteArray(0))
+                MockResponse().setHeader("Location", "http://127.0.0.1:${server.port}/session?$target")
             }
             method == "POST" -> reply(JSONObject().put("id", create(body)))
             method == "PATCH" -> reply(JSONObject().put("id", id.also { merge(it, body) }))
-            "alt=media" in query -> reply(200, files.getValue(id).bytes)
+            "alt=media" in query -> MockResponse().setBody(Buffer().write(files.getValue(id).bytes))
             else -> {
                 val kind = Regex("value='(\\w+)'").find(query)!!.groupValues[1]
                 val found = files.filterValues { it.metadata.getJSONObject("appProperties").getString("pdfcraft") == kind }.map { (key, stored) ->
@@ -151,7 +150,7 @@ class BackupTest {
 
     @Test
     fun `an ended sign-in is told apart from other failures`() {
-        val stale = DriveClient("stale", "http://127.0.0.1:${server.address.port}")
+        val stale = DriveClient("stale", "http://127.0.0.1:${server.port}")
         assertTrue(assertThrows(DriveException::class.java) { stale.documents() }.unauthorized)
     }
 

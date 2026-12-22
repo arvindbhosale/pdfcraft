@@ -42,7 +42,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: rust
         with:
           path: |
             ~/.cargo/registry
@@ -52,6 +53,15 @@ jobs:
           restore-keys: android-
       - name: Build the PDF core
         run: android/build-core.sh
+      # Saved here, not at the end: a failing app build shouldn't cost the Rust build again.
+      - uses: actions/cache/save@v4
+        if: steps.rust.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.rust.outputs.cache-primary-key }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Unpack the signing key
         env:
