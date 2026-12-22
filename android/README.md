@@ -41,6 +41,7 @@ Google accepts sign-in only from a registered app. Once, in [Google Cloud](https
 2. Fill in the consent screen (audience: External) and add the scope `.../auth/drive.file`.
 3. Create an OAuth client of type Android with the package name `com.arvindbhosale.pdfcraft` and the SHA-1 fingerprint
    of the signing key (`keytool -list -v -keystore <file> -alias pdfcraft`).
-4. While the consent screen is in testing, add each Google account that will sign in as a test user.
+4. Publish the app (Google Auth Platform, Audience). `drive.file` is not a sensitive scope, so it needs no review. If it
+   stays in testing, only listed test users can sign in, and Google ends their sign-in after seven days.
 
 No client ID or secret goes into the app.
