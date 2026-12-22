@@ -98,7 +98,7 @@ class Library(private val folder: File) {
         fun cleanName(name: String): String {
             val clean = name.removeSuffix(".pdf").removeSuffix(".PDF")
                 .map { if (it.isISOControl() || it in "/\\:*?\"<>|") ' ' else it }.joinToString("")
-                .trim().trimStart('.').take(120).trim()
+                .trimStart('.', ' ').take(120).trim()
             return clean.ifEmpty { "Document" }
         }
     }
