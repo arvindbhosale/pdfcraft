@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_background">#B70228</color>
+    <!-- Compose draws everything; this is only the window behind it. -->
+    <style name="Theme.PdfCraft" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
