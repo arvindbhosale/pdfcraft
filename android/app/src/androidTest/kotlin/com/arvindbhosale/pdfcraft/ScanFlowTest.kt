@@ -19,10 +19,14 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arvindbhosale.pdfcraft.core.CoreException
+import com.arvindbhosale.pdfcraft.core.DigitalSignature
 import com.arvindbhosale.pdfcraft.core.ImageFormat
 import com.arvindbhosale.pdfcraft.core.PaperSize
 import com.arvindbhosale.pdfcraft.core.PdfCore
 import com.arvindbhosale.pdfcraft.core.ScanFilter
+import com.arvindbhosale.pdfcraft.data.Drawing
+import com.arvindbhosale.pdfcraft.data.InkPoint
+import com.arvindbhosale.pdfcraft.data.Place
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -95,9 +99,20 @@ class ScanFlowTest {
         assertEquals("not-a-pdf", failure.code)
     }
 
+    /** The cryptography is built for each processor type, so it is tried on the device itself. */
+    @Test
+    fun aCertificateMadeOnThePhoneSigns() = runBlocking {
+        val core = PdfCore(File(context.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
+        val (plain, signed, id) = listOf("plain.pdf", "signed.pdf", "me.p12").map { File(folder, it) }
+        core.createPdf(listOf(photo("page.jpg", 900, 1200)), plain, PaperSize.A4)
+        assertEquals("Asha Rao", core.createCertificate("Asha Rao", "long enough", id).name)
+        core.sign(plain, signed, 0, Place(0.5f, 0.8f, 0.4f, 0.1f), SIGNATURE, certificate = id, certificatePassword = "long enough")
+        assertEquals(listOf(DigitalSignature("Asha Rao", true)), core.info(signed).signatures)
+    }
+
     @Test
     fun aScanIsFilteredSavedAndListed() {
-        rule.onNodeWithText("Scan").assertExists()
+        rule.onNodeWithContentDescription("Scan").assertExists()
         screenshot("1-home-empty")
         val model = ViewModelProvider(rule.activity)[AppModel::class.java]
         val pictures = listOf(photo("a.jpg", 1500, 2000), photo("b.jpg", 1500, 2000))
@@ -118,6 +133,22 @@ class ScanFlowTest {
         rule.waitUntilExactlyOneExists(hasContentDescription("Page 1"), WAIT)
         screenshot("4-viewer")
 
+        // Signing makes a new document and shows it.
+        val open = model.screen
+        rule.runOnUiThread { model.saveDrawing(SIGNATURE) }
+        rule.onNodeWithContentDescription("Sign").performClick()
+        rule.onNodeWithText("Digital signature").performClick()
+        rule.onNodeWithText("Create certificate").assertExists()
+        screenshot("4a-sign-digital")
+        rule.onNodeWithText("Drawn signature").performClick()
+        Thread.sleep(2_000)
+        screenshot("4b-sign-drawn")
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(WAIT) { model.screen is Screen.Viewer && model.screen != open }
+        rule.waitUntilExactlyOneExists(hasText("Test scan (signed)"), WAIT)
+        rule.waitUntilExactlyOneExists(hasContentDescription("Page 1"), WAIT)
+        screenshot("4c-signed")
+
         rule.onNodeWithContentDescription("Share").performClick()
         rule.onNodeWithText("JPEG pictures").performClick()
         rule.onNodeWithText("Page 1 only").assertExists()
@@ -126,7 +157,7 @@ class ScanFlowTest {
 
         rule.onNodeWithContentDescription("Back").performClick()
         rule.waitUntilExactlyOneExists(hasText("Test scan"), WAIT)
-        rule.onNodeWithText("2 pages", substring = true).assertExists()
+        rule.onNodeWithText("Test scan (signed)").assertExists()
         Thread.sleep(2_000)
         screenshot("6-home")
         rule.onNodeWithContentDescription("Google backup").performClick()
@@ -136,5 +167,6 @@ class ScanFlowTest {
 
     private companion object {
         const val WAIT = 30_000L
+        val SIGNATURE = Drawing(listOf(listOf(InkPoint(0.1f, 0.3f), InkPoint(0.3f, 0.1f), InkPoint(0.5f, 0.3f), InkPoint(0.9f, 0.1f))))
     }
 }

@@ -10,6 +10,9 @@
 //!                        [--format jpeg|png] [--quality 1-100] [--export] [--password-stdin]
 //! pdfcraft-mobile filter IMAGE --out FILE --filter NAME [--turn 0-3]
 //! pdfcraft-mobile create --out FILE [--page fit|a4|letter] IMAGE...
+//! pdfcraft-mobile sign   FILE --out FILE [--id FILE]   (request on standard input, signing.rs)
+//! pdfcraft-mobile new-id --out FILE                    (the same)
+//! pdfcraft-mobile show-id FILE                         (the same)
 //! ```
 //!
 //! Pages count from 0. The result is one JSON line on standard output. A failure is one JSON
@@ -18,6 +21,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod filter;
+mod signing;
 
 use std::io::Read;
 use std::path::Path;
@@ -147,12 +151,13 @@ struct Opened {
     bytes: Arc<Vec<u8>>,
     render_password: Option<String>,
     may_copy: bool,
+    signatures: Vec<Value>,
 }
 
 /// The renderer takes only the user password of older files; the object layer takes either and
 /// recovers the user password from the owner's. Permission bits it can't read refuse copying, as
 /// in the desktop app.
-fn open(path: &str, password: Option<String>) -> Result<Opened, Failure> {
+fn open(path: &str, password: Option<String>, signatures: bool) -> Result<Opened, Failure> {
     let bytes = Arc::new(read(path)?);
     let doc = pdfcraft_cos::Document::open_with_password(bytes.clone(), password.as_deref()).ok();
     let recovered = doc.as_ref().and_then(|d| d.security()).and_then(|s| s.recovered_user_password()).map(|user| match std::str::from_utf8(&user) {
@@ -160,12 +165,13 @@ fn open(path: &str, password: Option<String>) -> Result<Opened, Failure> {
         Err(_) => user.iter().map(|b| pdfcraft_cos::pdfdoc_char(*b)).collect(),
     });
     let may_copy = doc.as_ref().is_some_and(|d| d.permissions().is_none_or(|p| p.copy()));
-    Ok(Opened { bytes, render_password: recovered.or(password), may_copy })
+    let signatures = doc.as_ref().filter(|_| signatures).map(signing::signatures).unwrap_or_default();
+    Ok(Opened { bytes, render_password: recovered.or(password), may_copy, signatures })
 }
 
 fn info(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
     let args = Args::parse(args, &[], &["--password-stdin"])?;
-    let file = open(args.only_operand()?, password(&args)?)?;
+    let file = open(args.only_operand()?, password(&args)?, true)?;
     let info = pdfcraft_render::inspect(file.bytes, file.render_password.as_deref())?;
     let pages: Vec<Value> = info.pages.iter().map(|p| json!([p.width, p.height])).collect();
     Ok(json!({
@@ -173,6 +179,7 @@ fn info(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
         "title": info.title,
         "encrypted": info.encrypted,
         "mayCopy": file.may_copy || !info.encrypted,
+        "signatures": file.signatures,
     }))
 }
 
@@ -195,7 +202,7 @@ fn render(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
         Some(other) => return Err(Failure::usage(format!("unknown format {other}"))),
     };
     let export = args.has("--export");
-    let file = open(args.only_operand()?, password(&args)?)?;
+    let file = open(args.only_operand()?, password(&args)?, false)?;
     let info = pdfcraft_render::inspect(file.bytes.clone(), file.render_password.as_deref())?;
     if export && info.encrypted && !file.may_copy {
         return Err(Failure::new("not-permitted", "the document's permissions don't allow copying its pages as images"));
@@ -295,7 +302,10 @@ fn run() -> Result<Value, Failure> {
         Some("render") => render(args),
         Some("filter") => filter_image(args),
         Some("create") => create(args),
-        _ => Err(Failure::usage("the commands are info, render, filter and create")),
+        Some("sign") => signing::sign_document(args),
+        Some("new-id") => signing::new_id(args),
+        Some("show-id") => signing::show_id(args),
+        _ => Err(Failure::usage("the commands are info, render, filter, create, sign, new-id and show-id")),
     }
 }
 

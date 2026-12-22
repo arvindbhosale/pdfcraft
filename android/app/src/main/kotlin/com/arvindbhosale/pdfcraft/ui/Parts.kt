@@ -82,28 +82,37 @@ fun NameField(text: String, onChange: (String) -> Unit, onDone: () -> Unit) {
 }
 
 @Composable
-fun PasswordDialog(wrong: Boolean, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+fun PasswordDialog(
+    wrong: Boolean, onConfirm: (String) -> Unit, onDismiss: () -> Unit, title: String = stringResource(R.string.password_title), confirm: String = stringResource(R.string.open),
+) {
     // Not saveable: a password has no place in the state Android stores for a stopped app.
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.password_title)) },
+        title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text(stringResource(R.string.password)) },
-                singleLine = true,
-                isError = wrong,
-                supportingText = if (wrong) ({ Text(stringResource(R.string.password_wrong)) }) else null,
-                visualTransformation = if (text.isEmpty()) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onConfirm(text) }),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            PasswordField(text, { text = it }, stringResource(R.string.password), if (wrong) stringResource(R.string.password_wrong) else null, wrong) {
+                if (text.isNotEmpty()) onConfirm(text)
+            }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(text) }, enabled = text.isNotEmpty()) { Text(stringResource(R.string.open)) } },
+        confirmButton = { TextButton(onClick = { onConfirm(text) }, enabled = text.isNotEmpty()) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+fun PasswordField(text: String, onChange: (String) -> Unit, label: String, note: String? = null, isError: Boolean = false, onDone: (() -> Unit)? = null) {
+    OutlinedTextField(
+        value = text,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        isError = isError,
+        supportingText = note?.let { { Text(it) } },
+        visualTransformation = if (text.isEmpty()) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (onDone == null) ImeAction.Next else ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 

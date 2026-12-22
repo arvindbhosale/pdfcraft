@@ -26,10 +26,14 @@ import com.arvindbhosale.pdfcraft.core.PdfCore
 import com.arvindbhosale.pdfcraft.core.PdfInfo
 import com.arvindbhosale.pdfcraft.core.ScanFilter
 import com.arvindbhosale.pdfcraft.data.BackupState
+import com.arvindbhosale.pdfcraft.data.Certificate
 import com.arvindbhosale.pdfcraft.data.Document
+import com.arvindbhosale.pdfcraft.data.Drawing
 import com.arvindbhosale.pdfcraft.data.Library
+import com.arvindbhosale.pdfcraft.data.Place
 import com.arvindbhosale.pdfcraft.data.ScanDraft
 import com.arvindbhosale.pdfcraft.data.ScanPage
+import com.arvindbhosale.pdfcraft.data.SignatureStore
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import java.io.File
@@ -64,6 +68,7 @@ sealed interface Screen {
     data object Scan : Screen
     data object Backup : Screen
     data class Viewer(val document: OpenDocument) : Screen
+    data class Sign(val document: OpenDocument, val page: Int) : Screen
 }
 
 /** Something ready to go to another app. */
@@ -74,6 +79,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val core = PdfCore(File(app.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
     private val library = Library(File(app.filesDir, "documents"))
     private val draft = ScanDraft(File(app.filesDir, "scan"))
+    private val signatures = SignatureStore(File(app.filesDir, "signature"))
     private val thumbnails = File(app.cacheDir, "thumbnails")
     private val looks = File(app.cacheDir, "looks")
     private val shared = File(app.cacheDir, "shared")
@@ -85,6 +91,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf<Screen>(Screen.Home)
         private set
     val scan = mutableStateListOf<ScanPage>()
+    var drawing by mutableStateOf<Drawing?>(null)
+        private set
+    var certificate by mutableStateOf<Certificate?>(null)
+        private set
     private var tasks by mutableIntStateOf(0)
     val busy get() = tasks > 0
     var message by mutableStateOf<Message?>(null)
@@ -107,6 +117,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             draft.load()
         }
         scan += pages
+        drawing = withContext(Dispatchers.IO) { signatures.drawing() }
+        certificate = withContext(Dispatchers.IO) { signatures.certificate() }
         if (pages.isNotEmpty()) screen = Screen.Scan
         refresh()
     }
@@ -134,12 +146,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         e is CoreException && e.code == "not-a-pdf" -> Message(R.string.error_not_pdf)
         e is CoreException && e.code == "not-an-image" -> Message(R.string.error_not_image)
         e is CoreException && e.notPermitted -> Message(R.string.copying_not_allowed)
+        e is CoreException && e.wrongCertificatePassword -> Message(R.string.error_certificate_password)
+        e is CoreException && e.code == "not-an-id" -> Message(R.string.error_not_certificate)
+        e is CoreException && e.code == "id-expired" -> Message(R.string.error_certificate_expired)
+        e is CoreException && e.code == "signing-not-allowed" -> Message(R.string.error_signing_not_allowed)
         else -> Message(R.string.error_generic, e.localizedMessage ?: e.javaClass.simpleName)
     }
 
     // ── Library ─────────────────────────────────────────────────────────────────────────────
 
-    fun openDocument(document: Document) = show(OpenDocument(document.file, document.name, document, File(opened, UUID.randomUUID().toString())))
+    fun openDocument(document: Document, password: String? = null) =
+        show(OpenDocument(document.file, document.name, document, File(opened, UUID.randomUUID().toString())).also { it.password = password })
 
     /** A PDF chosen on the phone goes into the library. */
     fun importPdf(uri: Uri) = task {
@@ -242,7 +259,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Page pictures of a protected document must not outlive the screen that showed them. */
     private fun leaveViewer() {
-        val document = (screen as? Screen.Viewer)?.document ?: return
+        val document = when (val left = screen) {
+            is Screen.Viewer -> left.document
+            is Screen.Sign -> left.document
+            else -> return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             document.cache.deleteRecursively()
             if (document.library == null) document.file.delete()
@@ -252,6 +273,67 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun goHome() {
         leaveViewer()
         screen = Screen.Home
+    }
+
+    // ── Signing ─────────────────────────────────────────────────────────────────────────────
+
+    fun startSigning(document: OpenDocument, page: Int) {
+        screen = Screen.Sign(document, page)
+    }
+
+    fun stopSigning(document: OpenDocument) {
+        screen = Screen.Viewer(document)
+    }
+
+    fun saveDrawing(drawn: Drawing) {
+        drawing = drawn
+        task { withContext(Dispatchers.IO) { signatures.save(drawn) } }
+    }
+
+    fun createCertificate(name: String, password: String) = task {
+        opened.mkdirs()
+        val file = File(opened, "${UUID.randomUUID()}.p12")
+        keep(core.createCertificate(name, password, file), file)
+    }
+
+    fun importCertificate(uri: Uri, password: String) = task {
+        val (file, _) = receive(uri)
+        try {
+            keep(core.readCertificate(file, password), file)
+        } finally {
+            withContext(Dispatchers.IO + NonCancellable) { file.delete() }
+        }
+    }
+
+    private suspend fun keep(made: Certificate, file: File) {
+        withContext(Dispatchers.IO) { signatures.save(made, file) }
+        certificate = made
+    }
+
+    fun removeCertificate() {
+        certificate = null
+        task { withContext(Dispatchers.IO) { signatures.deleteCertificate() } }
+    }
+
+    fun saveCertificate(target: Uri) = saveCopy(signatures.certificateFile, target)
+
+    /** Without a certificate password the drawing alone is put on the page. The signed copy is a new document. */
+    fun sign(document: OpenDocument, page: Int, place: Place, drawing: Drawing?, certificatePassword: String?) = task {
+        withContext(Dispatchers.IO) { opened.mkdirs() }
+        val file = File(opened, "${UUID.randomUUID()}.pdf")
+        try {
+            core.sign(
+                document.file, file, page, place, drawing, document.password, signatures.certificateFile.takeIf { certificatePassword != null }, certificatePassword,
+            )
+            val name = context.getString(R.string.signed_name, document.name)
+            val pages = if (document.password == null) document.info?.pages?.size ?: 0 else 0
+            val signed = withContext(Dispatchers.IO) { library.add(file, name, pages) }
+            refresh()
+            openDocument(signed, document.password)
+            backUpIfAutomatic()
+        } finally {
+            withContext(Dispatchers.IO + NonCancellable) { file.delete() }
+        }
     }
 
     // ── Sharing ─────────────────────────────────────────────────────────────────────────────

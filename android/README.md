@@ -1,7 +1,7 @@
 # PDF Craft for Android
 
 A native app (Kotlin, Jetpack Compose) over PdfCraft's Rust PDF code: scan pages with the camera, clean them up,
-save them as a PDF, open PDFs, share as PDF, JPEG or PNG, and back up to Google Drive.
+save them as a PDF, open PDFs, sign them, share as PDF, JPEG or PNG, and back up to Google Drive.
 
 It is not the desktop interface: that is built for a mouse and keyboard. The desktop editing tools are not in the app.
 
@@ -12,6 +12,10 @@ It is not the desktop interface: that is built for a mouse and keyboard. The des
   because the workspace forbids `unsafe`, and a PDF that crashes the core doesn't take the app with it.
 - Scanning uses Google's ML Kit document scanner (edge detection, cropping, its own touch-up). Phones without it get
   the camera app or the gallery instead.
+- Signing is the desktop engine's (`apps/pdfcraft-mobile/src/signing.rs`): a drawn signature goes on the page as ink, a
+  digital one is made with a certificate the person creates in the app or brings as a .p12 file. The certificate file
+  stays in the app's private storage, locked with its password, which is asked for each time and never stored. A
+  signed copy is a new document. Certificates on USB tokens or smart cards don't work.
 - `backup/` signs in with Google and copies documents to a "PDF Craft backup" folder in the person's Drive. It asks
   for the `drive.file` permission only, so it can see only the files it made. Nothing is ever deleted from Drive.
 

@@ -78,6 +78,45 @@
     <string name="copying_not_allowed">This document doesn’t allow its pages to be copied as pictures. You can share the PDF.</string>
     <string name="copy_saved">Copy saved</string>
 
+    <!-- Signing -->
+    <string name="sign">Sign</string>
+    <string name="sign_drawn">Drawn signature</string>
+    <string name="sign_digital">Digital signature</string>
+    <string name="sign_drawn_text">Your handwriting on the page, like ink on paper. Drag it into place. A signed copy is saved; the original stays as it is.</string>
+    <string name="sign_digital_text">Locked with your certificate, so later changes to the document show. Drag it into place. A signed copy is saved; the original stays as it is.</string>
+    <string name="sign_only_digital">This document is digitally signed. Drawing on it would break that signature, so only another digital signature can be added.</string>
+    <string name="draw_signature">Draw signature</string>
+    <string name="draw_again">Draw again</string>
+    <string name="draw_here">Draw your signature here with a finger</string>
+    <string name="clear">Clear</string>
+    <string name="use_signature">Use</string>
+    <string name="signature_size">Signature size</string>
+    <string name="signature_place">Signature. Drag to move it.</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="move_left">Move left</string>
+    <string name="move_right">Move right</string>
+    <string name="previous_page">Previous page</string>
+    <string name="next_page">Next page</string>
+    <string name="signed_by">Digitally signed by %1$s</string>
+    <string name="signed_name">%1$s (signed)</string>
+    <string name="create">Create</string>
+    <string name="create_certificate">Create certificate</string>
+    <string name="create_certificate_text">It is yours alone and stays on this phone. Because you make it yourself, apps such as Adobe Acrobat will say your identity isn’t verified until the reader chooses to trust it. The password can’t be recovered.</string>
+    <string name="import_certificate">Use a file</string>
+    <string name="export_certificate">Save certificate file</string>
+    <string name="remove_certificate">Remove</string>
+    <string name="remove_certificate_title">Remove this certificate?</string>
+    <string name="remove_certificate_text">Documents already signed stay signed. Without a saved certificate file you can’t sign with it again.</string>
+    <string name="certificate_of">%1$s, valid until %2$s</string>
+    <string name="certificate_password_title">Certificate password</string>
+    <string name="password_again">Password again</string>
+    <string name="password_length">At least %1$d characters</string>
+    <string name="password_differs">The passwords are different.</string>
+    <string name="unknown_signer">an unknown signer</string>
+    <string name="signature_intact">Digitally signed by %1$s. Not changed since. Their identity isn’t checked.</string>
+    <string name="signature_broken">The digital signature of %1$s is not valid: the document was changed, or the signature is damaged.</string>
+
     <!-- Backup -->
     <string name="sign_in_google">Sign in with Google</string>
     <string name="backup_intro">Keep a copy of your documents in your own Google Drive.</string>
@@ -104,6 +143,10 @@
     <!-- Problems -->
     <string name="error_not_pdf">This file isn’t a readable PDF.</string>
     <string name="error_not_image">That picture can’t be read.</string>
+    <string name="error_certificate_password">That password doesn’t open the certificate.</string>
+    <string name="error_not_certificate">This file isn’t a certificate with its key. Choose a .p12 or .pfx file.</string>
+    <string name="error_certificate_expired">Your certificate isn’t valid today. Create a new one, or check the phone’s date.</string>
+    <string name="error_signing_not_allowed">This document’s author doesn’t allow it to be signed.</string>
     <string name="error_generic">That didn’t work: %1$s</string>
     <string name="error_offline">Google Drive can’t be reached. Check the internet connection.</string>
     <string name="error_not_registered">Google doesn’t recognise this copy of the app. Its developer has to register the app’s package name and signing key in Google Cloud first.</string>

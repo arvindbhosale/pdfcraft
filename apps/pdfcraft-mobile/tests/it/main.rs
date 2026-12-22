@@ -149,3 +149,76 @@ fn protect(doc: &mut pdfcraft_cos::Document) {
     })
     .unwrap();
 }
+
+/// How dark the page is inside `[left, top, right, bottom]` (parts of the page).
+fn ink(d: &Dir, pdf: &str, page: usize, place: [f64; 4]) -> usize {
+    let drawn = run(&["render", pdf, "--out", &d.path("ink-"), "--width", "400", "--format", "png", "--pages", &page.to_string()]).unwrap();
+    let picture = image(drawn["files"][0]["path"].as_str().unwrap()).to_rgba8();
+    let (w, h) = (drawn["files"][0]["width"].as_u64().unwrap() as f64, drawn["files"][0]["height"].as_u64().unwrap() as f64);
+    let inside = |i: usize| {
+        let (x, y) = ((i as f64 % w) / w, (i as f64 / w).floor() / h);
+        x >= place[0] && y >= place[1] && x <= place[2] && y <= place[3]
+    };
+    picture.as_chunks::<4>().0.iter().enumerate().filter(|(i, p)| inside(*i) && p[0] < 100 && p[1] < 100 && p[2] < 100).count()
+}
+
+const STROKES: &str = "[[[0.1,0.3],[0.3,0.1],[0.5,0.3],[0.9,0.1]],[[0.2,0.2],[0.8,0.2]]]";
+
+/// A drawing lands where it was put, also on a page shown turned, and only there.
+#[test]
+fn a_drawn_signature_lands_where_it_was_placed() {
+    let d = Dir::new("draw");
+    let (plain, turned, out) = (d.path("plain.pdf"), d.path("turned.pdf"), d.path("out.pdf"));
+    let blank = d.path("blank.png");
+    let white = Image::from_u8(60, 80, ChannelLayout::Rgb, vec![255; 60 * 80 * 3]).unwrap();
+    std::fs::write(&blank, craft_image_codecs::encode(&white, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+    run(&["create", "--out", &plain, &blank, &blank]).unwrap();
+    let mut doc = pdfcraft_cos::Document::open(std::sync::Arc::new(std::fs::read(&plain).unwrap())).unwrap();
+    let pages: Vec<_> = doc.scan_objects().filter(|(_, o)| o.as_dict().is_some_and(|d| d.name(b"Type") == Some(b"Page"))).map(|(r, _)| r).collect();
+    for page in pages {
+        doc.update_dict(page, |p| p.set(b"Rotate".to_vec(), pdfcraft_cos::Object::Int(90))).unwrap();
+    }
+    std::fs::write(&turned, pdfcraft_cos::write_full(&doc, &pdfcraft_cos::SaveOptions::default()).unwrap()).unwrap();
+
+    for pdf in [&plain, &turned] {
+        run_with(&["sign", pdf, "--out", &out], &format!(r#"{{"page":1,"place":[0.5,0.7,0.4,0.1],"strokes":{STROKES}}}"#)).unwrap();
+        let there = ink(&d, &out, 1, [0.49, 0.69, 0.91, 0.81]);
+        assert!(there > 20, "{pdf}: only {there} dark pixels");
+        assert_eq!(ink(&d, &out, 1, [0.0, 0.0, 1.0, 1.0]), there, "{pdf}: ink outside its place");
+        assert_eq!(ink(&d, &out, 0, [0.0, 0.0, 1.0, 1.0]), 0, "{pdf}: ink on the other page");
+        assert_eq!(run(&["info", &out]).unwrap()["signatures"].as_array().unwrap().len(), 0, "ink is no digital signature");
+    }
+}
+
+#[test]
+fn a_certificate_made_here_signs_and_later_changes_show() {
+    let d = Dir::new("certificate");
+    let (pdf, one, two, id) = (d.path("in.pdf"), d.path("one.pdf"), d.path("two.pdf"), d.path("me.p12"));
+    run(&["create", "--out", &pdf, &d.photo("p.jpg", 300, 400)]).unwrap();
+    let code = |r: Result<Value, Value>| r.unwrap_err()["error"].as_str().unwrap().to_owned();
+    assert_eq!(code(run_with(&["new-id", "--out", &id], r#"{"name":"Asha Rao","idPassword":"short"}"#)), "short-password");
+    let made = run_with(&["new-id", "--out", &id], r#"{"name":"Asha Rao","idPassword":"long enough"}"#).unwrap();
+    assert_eq!(made["name"], "Asha Rao");
+    assert_eq!(run_with(&["show-id", &id], r#"{"idPassword":"long enough"}"#).unwrap(), made);
+    assert_eq!(code(run_with(&["show-id", &id], r#"{"idPassword":"something else"}"#)), "wrong-id-password");
+    assert_eq!(code(run_with(&["show-id", &pdf], r#"{"idPassword":"long enough"}"#)), "not-an-id");
+
+    let request = |password: &str| format!(r#"{{"page":0,"place":[0.1,0.8,0.5,0.1],"strokes":{STROKES},"idPassword":"{password}"}}"#);
+    assert_eq!(code(run_with(&["sign", &pdf, "--out", &one, "--id", &id], &request("something else"))), "wrong-id-password");
+    assert!(!Path::new(&one).exists());
+    run_with(&["sign", &pdf, "--out", &one, "--id", &id], &request("long enough")).unwrap();
+    assert!(ink(&d, &one, 0, [0.1, 0.8, 0.6, 0.9]) > 20, "the signature shows on the page");
+    let signatures = |path: &str| run(&["info", path]).unwrap()["signatures"].clone();
+    assert_eq!(signatures(&one), serde_json::json!([{ "signer": "Asha Rao", "intact": true }]));
+
+    // Ink would break it; a second signature doesn't.
+    assert_eq!(code(run_with(&["sign", &one, "--out", &two], &request(""))), "already-signed");
+    run_with(&["sign", &one, "--out", &two, "--id", &id], &request("long enough")).unwrap();
+    assert!(signatures(&two).as_array().is_some_and(|s| s.len() == 2 && s.iter().all(|s| s["intact"] == true)));
+
+    let mut bytes = std::fs::read(&one).unwrap();
+    let at = bytes.windows(8).position(|w| w == b"PdfCraft").unwrap();
+    bytes[at] = b'X';
+    std::fs::write(&one, bytes).unwrap();
+    assert_eq!(signatures(&one)[0]["intact"], false);
+}

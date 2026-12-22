@@ -1,5 +1,8 @@
 package com.arvindbhosale.pdfcraft.core
 
+import com.arvindbhosale.pdfcraft.data.Certificate
+import com.arvindbhosale.pdfcraft.data.Drawing
+import com.arvindbhosale.pdfcraft.data.Place
 import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
@@ -9,6 +12,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -16,6 +20,7 @@ import org.json.JSONObject
 class CoreException(val code: String, message: String) : IOException(message) {
     val needsPassword get() = code == "needs-password"
     val wrongPassword get() = code == "wrong-password"
+    val wrongCertificatePassword get() = code == "wrong-id-password"
     val notPermitted get() = code == "not-permitted"
 }
 
@@ -25,7 +30,10 @@ data class PageSize(val width: Float, val height: Float) {
     val aspectRatio: Float get() = (width / height).takeIf { it.isFinite() }?.coerceIn(0.05f, 20f) ?: 0.7f
 }
 
-data class PdfInfo(val pages: List<PageSize>, val encrypted: Boolean, val mayCopy: Boolean)
+/** A digital signature in a document. `intact` is false when what was signed has been changed. */
+data class DigitalSignature(val signer: String?, val intact: Boolean)
+
+data class PdfInfo(val pages: List<PageSize>, val encrypted: Boolean, val mayCopy: Boolean, val signatures: List<DigitalSignature> = emptyList())
 
 enum class ImageFormat(val argument: String, val extension: String, val mimeType: String) {
     Jpeg("jpeg", "jpg", "image/jpeg"),
@@ -60,10 +68,14 @@ class PdfCore(private val program: File) {
     suspend fun info(pdf: File, password: String? = null): PdfInfo {
         val result = run(listOf("info", pdf.path), password)
         val pages = result.getJSONArray("pages")
+        val signatures = result.getJSONArray("signatures")
         return PdfInfo(
             pages = List(pages.length()) { i -> pages.getJSONArray(i).let { PageSize(it.getDouble(0).toFloat(), it.getDouble(1).toFloat()) } },
             encrypted = result.getBoolean("encrypted"),
             mayCopy = result.getBoolean("mayCopy"),
+            signatures = List(signatures.length()) { i ->
+                signatures.getJSONObject(i).let { DigitalSignature(if (it.isNull("signer")) null else it.getString("signer"), it.getBoolean("intact")) }
+            },
         )
     }
 
@@ -99,17 +111,49 @@ class PdfCore(private val program: File) {
         run(listOf("create", "--out", out.path, "--page", paper.argument) + images.map { it.path })
     }
 
+    /**
+     * Write a signed copy of `pdf`: a digital signature with `certificate`, or without one the
+     * drawing as ink on the page.
+     */
+    suspend fun sign(
+        pdf: File, out: File, page: Int, place: Place, drawing: Drawing?, password: String? = null, certificate: File? = null, certificatePassword: String? = null,
+    ) {
+        val request = JSONObject()
+            .put("page", page)
+            .put("place", JSONArray(listOf(place.left, place.top, place.width, place.height).map { it.toDouble() }))
+            .putOpt("strokes", drawing?.toJson())
+            .putOpt("password", password)
+            .putOpt("idPassword", certificatePassword)
+        request(listOf("sign", pdf.path, "--out", out.path) + if (certificate != null) listOf("--id", certificate.path) else emptyList(), request)
+    }
+
+    /** Make the person's own certificate, with its key, in a file only `password` opens. */
+    suspend fun createCertificate(name: String, password: String, out: File): Certificate =
+        certificate(request(listOf("new-id", "--out", out.path), JSONObject().put("name", name).put("idPassword", password)))
+
+    /** Whose certificate `file` holds. Fails when `password` doesn't open it. */
+    suspend fun readCertificate(file: File, password: String): Certificate =
+        certificate(request(listOf("show-id", file.path), JSONObject().put("idPassword", password)))
+
+    private fun certificate(result: JSONObject) = Certificate(result.getString("name"), result.getLong("expires"))
+
     private fun files(result: JSONObject): List<File> {
         val files = result.getJSONArray("files")
         return List(files.length()) { File(files.getJSONObject(it).getString("path")) }
     }
 
-    private suspend fun run(arguments: List<String>, password: String? = null): JSONObject = slots.withPermit {
-        val command = listOf(program.path) + arguments + if (password != null) listOf("--password-stdin") else emptyList()
+    private suspend fun run(arguments: List<String>, password: String? = null): JSONObject =
+        start(arguments + if (password != null) listOf("--password-stdin") else emptyList(), password)
+
+    private suspend fun request(arguments: List<String>, request: JSONObject): JSONObject = start(arguments, request.toString())
+
+    /** `input` goes through a pipe: a command line, where passwords would show, can be read by others. */
+    private suspend fun start(arguments: List<String>, input: String?): JSONObject = slots.withPermit {
+        val command = listOf(program.path) + arguments
         val process = withContext(Dispatchers.IO) { ProcessBuilder(command).start() }
         try {
             // Interruptible, so leaving a screen stops the page it was still drawing.
-            runInterruptible(Dispatchers.IO) { talk(process, password) }
+            runInterruptible(Dispatchers.IO) { talk(process, input) }
         } catch (e: CancellationException) {
             throw e
         } finally {
@@ -117,12 +161,12 @@ class PdfCore(private val program: File) {
         }
     }
 
-    private fun talk(process: Process, password: String?): JSONObject {
+    private fun talk(process: Process, input: String?): JSONObject {
         var failure = ""
         // Read both at once: a full pipe on one would block the program while we wait on the other.
         val errors = thread { failure = runCatching { process.errorStream.bufferedReader().readText() }.getOrDefault("") }
         try {
-            process.outputStream.use { input -> password?.let { input.write(it.toByteArray()) } }
+            process.outputStream.use { pipe -> input?.let { pipe.write(it.toByteArray()) } }
         } catch (_: IOException) {
             // The program already ended; its exit status says why.
         }

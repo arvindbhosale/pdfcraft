@@ -11,10 +11,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +24,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
@@ -56,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arvindbhosale.pdfcraft.R
+import com.arvindbhosale.pdfcraft.core.DigitalSignature
 import com.arvindbhosale.pdfcraft.core.PageSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,6 +71,8 @@ class ViewerActions(
     val saveCopy: () -> Unit,
     /** Null for a document already in the library. */
     val addToLibrary: (() -> Unit)?,
+    /** Sign, starting from this page. */
+    val sign: (Int) -> Unit,
     val submitPassword: (String) -> Unit,
     /** A page drawn this many pixels wide, or null when it can't be. */
     val page: suspend (Int, Int) -> ImageBitmap?,
@@ -79,7 +86,9 @@ private const val MAX_WIDTH = 2400
 /** `pages` is null while the document is read or locked. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ViewerScreen(name: String, pages: List<PageSize>?, mayCopy: Boolean, asksPassword: Boolean, passwordWrong: Boolean, actions: ViewerActions) {
+fun ViewerScreen(
+    name: String, pages: List<PageSize>?, mayCopy: Boolean, signatures: List<DigitalSignature>, asksPassword: Boolean, passwordWrong: Boolean, actions: ViewerActions,
+) {
     val list = rememberLazyListState()
     val current by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.maxByOrNull { visible(it.offset, it.size, list.layoutInfo.viewportEndOffset) }?.index ?: 0 } }
     var sharing by rememberSaveable { mutableStateOf(false) }
@@ -90,21 +99,25 @@ fun ViewerScreen(name: String, pages: List<PageSize>?, mayCopy: Boolean, asksPas
                 navigationIcon = { BackAction(actions.back) },
                 actions = {
                     actions.addToLibrary?.let { IconAction(Icons.Default.LibraryAdd, stringResource(R.string.add_to_library), onClick = it) }
+                    IconAction(Icons.Default.Draw, stringResource(R.string.sign), enabled = pages != null) { actions.sign(current) }
                     IconAction(Icons.Default.SaveAlt, stringResource(R.string.save_copy), onClick = actions.saveCopy)
                     IconAction(Icons.Default.Share, stringResource(R.string.share)) { sharing = true }
                 },
             )
         },
     ) { inset ->
-        Box(Modifier.padding(inset).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)) {
-            if (pages != null) {
-                Pages(pages, list, actions)
-                Text(
-                    stringResource(R.string.page_of, current + 1, pages.size), style = MaterialTheme.typography.labelMedium, color = Color.White,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).background(Color(0xB3000000), RoundedCornerShape(12.dp)).padding(12.dp, 4.dp),
-                )
-            } else if (!asksPassword) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center))
+        Column(Modifier.padding(inset).fillMaxSize()) {
+            if (signatures.isNotEmpty()) Signatures(signatures)
+            Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)) {
+                if (pages != null) {
+                    Pages(pages, list, actions)
+                    Text(
+                        stringResource(R.string.page_of, current + 1, pages.size), style = MaterialTheme.typography.labelMedium, color = Color.White,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).background(Color(0xB3000000), RoundedCornerShape(12.dp)).padding(12.dp, 4.dp),
+                    )
+                } else if (!asksPassword) {
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                }
             }
         }
     }
@@ -114,6 +127,20 @@ fun ViewerScreen(name: String, pages: List<PageSize>?, mayCopy: Boolean, asksPas
             sharing = false
             actions.share(it)
         })
+    }
+}
+
+/** Who signed, and whether the document is still what they signed. */
+@Composable
+private fun Signatures(signatures: List<DigitalSignature>) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState()).padding(16.dp, 8.dp)) {
+        for (signature in signatures) {
+            val signer = signature.signer ?: stringResource(R.string.unknown_signer)
+            Text(
+                stringResource(if (signature.intact) R.string.signature_intact else R.string.signature_broken, signer), style = MaterialTheme.typography.bodySmall,
+                color = if (signature.intact) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 

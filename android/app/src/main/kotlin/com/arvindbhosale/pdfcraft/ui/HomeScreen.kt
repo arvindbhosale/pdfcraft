@@ -91,7 +91,8 @@ fun HomeScreen(documents: List<Document>?, actions: HomeActions) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 text = { Text(stringResource(R.string.scan)) },
-                icon = { Icon(Icons.Default.DocumentScanner, contentDescription = null) },
+                // The button hides its text from screen readers and leaves its name to the icon.
+                icon = { Icon(Icons.Default.DocumentScanner, contentDescription = stringResource(R.string.scan)) },
                 onClick = actions.scan,
             )
         },

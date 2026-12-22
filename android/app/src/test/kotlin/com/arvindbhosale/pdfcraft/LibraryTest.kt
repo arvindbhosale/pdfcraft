@@ -1,8 +1,13 @@
 package com.arvindbhosale.pdfcraft
 
 import com.arvindbhosale.pdfcraft.core.ScanFilter
+import com.arvindbhosale.pdfcraft.data.Certificate
+import com.arvindbhosale.pdfcraft.data.Drawing
+import com.arvindbhosale.pdfcraft.data.InkPoint
 import com.arvindbhosale.pdfcraft.data.Library
+import com.arvindbhosale.pdfcraft.data.Place
 import com.arvindbhosale.pdfcraft.data.ScanDraft
+import com.arvindbhosale.pdfcraft.data.SignatureStore
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,5 +50,32 @@ class LibraryTest {
         draft.clear()
         assertTrue(draft.load().isEmpty())
         assertFalse(pages[0].source.exists())
+    }
+
+    @Test
+    fun `a signature stays on the page and keeps its shape`() {
+        for (ratio in listOf(0.2f, 1f, 3f, 20f)) for (pageRatio in listOf(0.2f, 0.7f, 5f)) for (at in listOf(0f, 0.5f, 1f)) for (width in listOf(0.12f, 0.9f)) {
+            val place = Place.around(at, 1 - at, width, ratio, pageRatio)
+            val case = "$ratio on $pageRatio at $at, $width wide: $place"
+            assertTrue(case, place.left >= 0 && place.top >= 0 && place.left + place.width <= 1.0001f && place.top + place.height <= 1.0001f)
+            assertEquals(case, ratio, place.width * pageRatio / place.height, ratio * 0.01f)
+        }
+    }
+
+    @Test
+    fun `the signature and certificate are kept, and a removed certificate is gone`() {
+        val folder = File(temporary.root, "signature")
+        val drawing = Drawing(listOf(listOf(InkPoint(0.1f, 0.2f), InkPoint(0.9f, 0.4f)), listOf(InkPoint(0.5f, 0.5f))))
+        val certificate = Certificate("Asha Rao", 1_900_000_000)
+        SignatureStore(folder).run {
+            save(drawing)
+            save(certificate, temporary.newFile().apply { writeText("locked") })
+        }
+        val store = SignatureStore(folder)
+        assertEquals(drawing, store.drawing())
+        assertEquals(certificate, store.certificate())
+        store.deleteCertificate()
+        assertEquals(null, SignatureStore(folder).certificate())
+        assertFalse(store.certificateFile.exists())
     }
 }

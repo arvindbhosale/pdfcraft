@@ -41,6 +41,7 @@ import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import com.arvindbhosale.pdfcraft.backup.DriveClient
 import com.arvindbhosale.pdfcraft.backup.GoogleAccount
+import com.arvindbhosale.pdfcraft.data.Library
 import com.arvindbhosale.pdfcraft.ui.BackupActions
 import com.arvindbhosale.pdfcraft.ui.BackupScreen
 import com.arvindbhosale.pdfcraft.ui.HomeActions
@@ -48,7 +49,10 @@ import com.arvindbhosale.pdfcraft.ui.HomeScreen
 import com.arvindbhosale.pdfcraft.ui.PdfCraftTheme
 import com.arvindbhosale.pdfcraft.ui.ScanActions
 import com.arvindbhosale.pdfcraft.ui.ScanScreen
+import com.arvindbhosale.pdfcraft.ui.PasswordDialog
 import com.arvindbhosale.pdfcraft.ui.ShareChoice
+import com.arvindbhosale.pdfcraft.ui.SignActions
+import com.arvindbhosale.pdfcraft.ui.SignScreen
 import com.arvindbhosale.pdfcraft.ui.ViewerActions
 import com.arvindbhosale.pdfcraft.ui.ViewerScreen
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -87,6 +91,13 @@ class MainActivity : ComponentActivity() {
         copySource = null
         if (target != null && source != null) model.saveCopy(source, target)
     }
+    private val saveCertificate = registerForActivityResult(ActivityResultContracts.CreateDocument("application/x-pkcs12")) { it?.let(model::saveCertificate) }
+
+    /** A certificate file chosen, waiting for its password. */
+    private var certificateFile by mutableStateOf<Uri?>(null)
+
+    // Any file: phones rarely know the type of a .p12.
+    private val openCertificate = registerForActivityResult(ActivityResultContracts.OpenDocument()) { certificateFile = it }
     private val consent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { model.consentAnswered(it.data) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -192,6 +203,7 @@ class MainActivity : ComponentActivity() {
                 Screen.Scan -> Scan()
                 Screen.Backup -> Backup()
                 is Screen.Viewer -> Viewer(screen.document)
+                is Screen.Sign -> Sign(screen.document, screen.page)
             }
             if (model.busy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).safeDrawingPadding().fillMaxWidth())
         }
@@ -234,7 +246,7 @@ class MainActivity : ComponentActivity() {
                 scan = ::startScan,
                 openPdf = { openPdf.launch(arrayOf("application/pdf")) },
                 backup = model::openBackup,
-                open = model::openDocument,
+                open = { model.openDocument(it) },
                 share = { document, choice -> share(document.file, document.name, choice) },
                 saveCopy = { copyOut(it.file, it.name) },
                 rename = { document, name -> model.rename(document, name) },
@@ -270,18 +282,49 @@ class MainActivity : ComponentActivity() {
     private fun Viewer(document: OpenDocument) {
         BackHandler(onBack = model::goHome)
         ViewerScreen(
-            document.name, document.info?.pages, document.info?.mayCopy != false, document.asksPassword, document.passwordWrong,
+            document.name, document.info?.pages, document.info?.mayCopy != false, document.info?.signatures.orEmpty(), document.asksPassword, document.passwordWrong,
             remember(document) {
                 ViewerActions(
                     back = model::goHome,
                     share = { share(document.file, document.name, it, document.password) },
                     saveCopy = { copyOut(document.file, document.name) },
                     addToLibrary = if (document.library == null) ({ model.addToLibrary(document) }) else null,
+                    sign = { model.startSigning(document, it) },
                     submitPassword = { model.submitPassword(document, it) },
                     page = { page, width -> model.page(document, page, width).toImage() },
                 )
             },
         )
+    }
+
+    @Composable
+    private fun Sign(document: OpenDocument, page: Int) {
+        val info = document.info ?: return
+        BackHandler { model.stopSigning(document) }
+        SignScreen(
+            info.pages, page, info.signatures.isNotEmpty(), model.drawing, model.certificate, model.busy,
+            remember(document) {
+                SignActions(
+                    back = { model.stopSigning(document) },
+                    saveDrawing = model::saveDrawing,
+                    createCertificate = { name, password -> model.createCertificate(name, password) },
+                    importCertificate = { openCertificate.launch(arrayOf("*/*")) },
+                    exportCertificate = { saveCertificate.launch("${model.certificate?.name?.let(Library::cleanName) ?: "certificate"}.p12") },
+                    removeCertificate = model::removeCertificate,
+                    sign = { on, place, drawing, password -> model.sign(document, on, place, drawing, password) },
+                    page = { on, width -> model.page(document, on, width).toImage() },
+                )
+            },
+        )
+        certificateFile?.let { file ->
+            PasswordDialog(
+                wrong = false, title = stringResource(R.string.certificate_password_title), onDismiss = { certificateFile = null },
+                onConfirm = {
+                    certificateFile = null
+                    model.importCertificate(file, it)
+                },
+            )
+        }
     }
 
     @Composable

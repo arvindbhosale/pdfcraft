@@ -6720,7 +6720,9 @@ dependencies = [
  "craft-image-codecs",
  "pdfcraft-cos",
  "pdfcraft-create",
+ "pdfcraft-engine",
  "pdfcraft-render",
+ "serde",
  "serde_json",
 ]
 

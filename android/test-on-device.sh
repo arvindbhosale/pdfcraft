@@ -10,7 +10,7 @@ shots=/sdcard/Android/media/$package/shots
 mkdir -p device
 adb install test-apks/debug/*.apk
 adb install test-apks/androidTest/debug/*.apk
-adb logcat -c
+adb logcat -c || true # Android 8 sometimes refuses, and older lines do no harm
 adb shell am instrument -w -e additionalTestOutputDir "$shots" \
     "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee device/tests.txt
 adb logcat -d > device/tests-logcat.txt
@@ -29,7 +29,7 @@ rm device/test.keystore
 adb uninstall "$package" || true
 adb install device/app.apk
 rm device/app.apk
-adb logcat -c
+adb logcat -c || true # Android 8 sometimes refuses, and older lines do no harm
 adb shell am start -W -n "$package/.MainActivity"
 sleep 8
 adb exec-out screencap -p > device/release.png
