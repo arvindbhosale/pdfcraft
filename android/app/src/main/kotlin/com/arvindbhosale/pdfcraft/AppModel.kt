@@ -1,0 +1,535 @@
+package com.arvindbhosale.pdfcraft
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.arvindbhosale.pdfcraft.backup.Authorization
+import com.arvindbhosale.pdfcraft.backup.BackupPlan
+import com.arvindbhosale.pdfcraft.backup.DriveClient
+import com.arvindbhosale.pdfcraft.backup.DriveException
+import com.arvindbhosale.pdfcraft.backup.GoogleAccount
+import com.arvindbhosale.pdfcraft.core.CoreException
+import com.arvindbhosale.pdfcraft.core.ImageFormat
+import com.arvindbhosale.pdfcraft.core.PaperSize
+import com.arvindbhosale.pdfcraft.core.PdfCore
+import com.arvindbhosale.pdfcraft.core.PdfInfo
+import com.arvindbhosale.pdfcraft.core.ScanFilter
+import com.arvindbhosale.pdfcraft.data.BackupState
+import com.arvindbhosale.pdfcraft.data.Document
+import com.arvindbhosale.pdfcraft.data.Library
+import com.arvindbhosale.pdfcraft.data.ScanDraft
+import com.arvindbhosale.pdfcraft.data.ScanPage
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
+import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Text for the person, resolved where it is shown. */
+data class Message(@param:StringRes val text: Int, val detail: String? = null)
+
+/** A PDF on screen. `library` is null for a file another app sent, until it is added. */
+class OpenDocument(val file: File, val name: String, val library: Document?, val cache: File) {
+    var info by mutableStateOf<PdfInfo?>(null)
+    var password: String? = null
+    var asksPassword by mutableStateOf(false)
+    var passwordWrong by mutableStateOf(false)
+}
+
+sealed interface Screen {
+    data object Home : Screen
+    data object Scan : Screen
+    data object Backup : Screen
+    data class Viewer(val document: OpenDocument) : Screen
+}
+
+/** Something ready to go to another app. */
+data class Outgoing(val files: List<File>, val mimeType: String)
+
+class AppModel(app: Application) : AndroidViewModel(app) {
+    private val context: Context get() = getApplication()
+    private val core = PdfCore(File(app.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
+    private val library = Library(File(app.filesDir, "documents"))
+    private val draft = ScanDraft(File(app.filesDir, "scan"))
+    private val thumbnails = File(app.cacheDir, "thumbnails")
+    private val looks = File(app.cacheDir, "looks")
+    private val shared = File(app.cacheDir, "shared")
+    private val opened = File(app.cacheDir, "opened")
+    private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var documents by mutableStateOf<List<Document>?>(null)
+        private set
+    var screen by mutableStateOf<Screen>(Screen.Home)
+        private set
+    val scan = mutableStateListOf<ScanPage>()
+    private var tasks by mutableIntStateOf(0)
+    val busy get() = tasks > 0
+    var message by mutableStateOf<Message?>(null)
+    var outgoing by mutableStateOf<Outgoing?>(null)
+    var backup by mutableStateOf(BackupState(settings.getString(EMAIL, null), settings.getBoolean(AUTOMATIC, true)))
+        private set
+
+    /** Google's consent screen, waiting for the activity to show it. */
+    var consent by mutableStateOf<Authorization.AskPerson?>(null)
+    private var afterConsent: BackupTask? = null
+    private val backupLock = Mutex()
+
+    /** Everything else waits for this: it empties folders the rest of the app writes to. */
+    private val setup = viewModelScope.launch {
+        val pages = withContext(Dispatchers.IO) {
+            // Files made for one use; a stopped app can't clean up after itself.
+            listOf(opened, looks).forEach { it.deleteRecursively() }
+            val old = System.currentTimeMillis() - SHARED_FOR
+            listOf(shared, File(app.cacheDir, "camera")).flatMap { it.listFiles().orEmpty().asList() }.filter { it.lastModified() < old }.forEach { it.deleteRecursively() }
+            draft.load()
+        }
+        scan += pages
+        if (pages.isNotEmpty()) screen = Screen.Scan
+        refresh()
+    }
+
+    private suspend fun refresh() {
+        documents = withContext(Dispatchers.IO) { library.list() }
+    }
+
+    /** Run `work` with the busy sign up, turning what goes wrong into a message. */
+    private fun task(work: suspend () -> Unit): Job = viewModelScope.launch {
+        tasks++
+        try {
+            setup.join()
+            work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            message = explain(e)
+        } finally {
+            tasks--
+        }
+    }
+
+    private fun explain(e: Exception): Message = when {
+        e is CoreException && e.code == "not-a-pdf" -> Message(R.string.error_not_pdf)
+        e is CoreException && e.code == "not-an-image" -> Message(R.string.error_not_image)
+        e is CoreException && e.notPermitted -> Message(R.string.copying_not_allowed)
+        else -> Message(R.string.error_generic, e.localizedMessage ?: e.javaClass.simpleName)
+    }
+
+    // ── Library ─────────────────────────────────────────────────────────────────────────────
+
+    fun openDocument(document: Document) = show(OpenDocument(document.file, document.name, document, File(opened, UUID.randomUUID().toString())))
+
+    /** A PDF chosen on the phone goes into the library. */
+    fun importPdf(uri: Uri) = task {
+        val (file, name) = receive(uri)
+        val pages = try {
+            core.info(file).pages.size
+        } catch (e: CoreException) {
+            if (!e.needsPassword) throw e.also { file.delete() }
+            0
+        }
+        val document = withContext(Dispatchers.IO) { library.add(file, name, pages) }
+        refresh()
+        openDocument(document)
+        backUpIfAutomatic()
+    }
+
+    /** A PDF another app sent is only shown; adding it to the library is the person's choice. */
+    fun viewPdf(uri: Uri) = task {
+        val (file, name) = receive(uri)
+        show(OpenDocument(file, name, null, File(opened, UUID.randomUUID().toString())))
+    }
+
+    fun addToLibrary(document: OpenDocument) = task {
+        val copy = withContext(Dispatchers.IO) { document.file.copyTo(File(opened, "${UUID.randomUUID()}.pdf")) }
+        val added = withContext(Dispatchers.IO) { library.add(copy, document.name, if (document.password == null) document.info?.pages?.size ?: 0 else 0) }
+        refresh()
+        openDocument(added)
+        backUpIfAutomatic()
+    }
+
+    private suspend fun receive(uri: Uri): Pair<File, String> = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        opened.mkdirs()
+        val file = File(opened, "${UUID.randomUUID()}.pdf")
+        val input = resolver.openInputStream(uri) ?: throw IOException("the file can't be opened")
+        input.use { from -> file.outputStream().use { from.copyTo(it) } }
+        file to Library.cleanName(name.orEmpty())
+    }
+
+    fun rename(document: Document, name: String) = task {
+        withContext(Dispatchers.IO) { library.rename(document.id, name) }
+        refresh()
+        backUpIfAutomatic()
+    }
+
+    fun delete(document: Document) = task {
+        withContext(Dispatchers.IO) {
+            library.delete(document.id)
+            File(thumbnails, document.id).deleteRecursively()
+        }
+        refresh()
+    }
+
+    /** The first page, small, or null when it can't be drawn (a protected or damaged document). */
+    suspend fun thumbnail(document: Document): File? = withContext(Dispatchers.IO) {
+        val folder = File(thumbnails, document.id)
+        folder.listFiles()?.firstOrNull() ?: try {
+            folder.mkdirs()
+            core.renderPage(document.file, 0, THUMBNAIL_WIDTH, folder)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    // ── Viewer ──────────────────────────────────────────────────────────────────────────────
+
+    private fun show(document: OpenDocument) {
+        leaveViewer()
+        screen = Screen.Viewer(document)
+        load(document)
+    }
+
+    fun submitPassword(document: OpenDocument, password: String) {
+        document.password = password
+        load(document)
+    }
+
+    private fun load(document: OpenDocument) = task {
+        try {
+            document.info = core.info(document.file, document.password)
+            document.asksPassword = false
+        } catch (e: CoreException) {
+            if (!e.needsPassword && !e.wrongPassword) {
+                goHome()
+                throw e
+            }
+            document.asksPassword = true
+            document.passwordWrong = e.wrongPassword
+        }
+    }
+
+    suspend fun page(document: OpenDocument, page: Int, width: Int): File? = try {
+        withContext(Dispatchers.IO) { document.cache.mkdirs() }
+        val drawn = File(document.cache, "w$width-$page.jpg")
+        if (drawn.isFile) drawn else core.renderPage(document.file, page, width, document.cache, document.password)
+    } catch (_: IOException) {
+        null
+    }
+
+    /** Page pictures of a protected document must not outlive the screen that showed them. */
+    private fun leaveViewer() {
+        val document = (screen as? Screen.Viewer)?.document ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            document.cache.deleteRecursively()
+            if (document.library == null) document.file.delete()
+        }
+    }
+
+    fun goHome() {
+        leaveViewer()
+        screen = Screen.Home
+    }
+
+    // ── Sharing ─────────────────────────────────────────────────────────────────────────────
+
+    private fun shareFolder() = File(shared, UUID.randomUUID().toString()).also { it.mkdirs() }
+
+    fun sharePdf(file: File, name: String) = task {
+        val copy = withContext(Dispatchers.IO) { file.copyTo(File(shareFolder(), "$name.pdf")) }
+        outgoing = Outgoing(listOf(copy), PDF)
+    }
+
+    /** `page` is null for all of them. */
+    fun shareImages(file: File, name: String, format: ImageFormat, page: Int?, password: String?) = task {
+        val pages = page?.let { it..it } ?: core.info(file, password).pages.indices
+        val folder = withContext(Dispatchers.IO) { shareFolder() }
+        try {
+            outgoing = Outgoing(core.exportPages(file, pages, format, folder, name, password), format.mimeType)
+        } catch (e: Exception) {
+            folder.deleteRecursively()
+            throw e
+        }
+    }
+
+    fun saveCopy(file: File, target: Uri) = task {
+        withContext(Dispatchers.IO) {
+            val output = context.contentResolver.openOutputStream(target, "wt") ?: throw IOException("the file can't be written")
+            output.use { to -> file.inputStream().use { it.copyTo(to) } }
+        }
+        message = Message(R.string.copy_saved)
+    }
+
+    // ── Scan ────────────────────────────────────────────────────────────────────────────────
+
+    /** Take in pictures from the scanner, the camera or the gallery. */
+    fun addPages(pictures: List<Uri>) = task {
+        val pages = withContext(Dispatchers.IO) { pictures.map { uri -> draft.newPage { Pictures.toUprightJpeg(context, uri, it) } } }
+        if (pages.isEmpty()) return@task
+        scan += pages
+        saveDraft()
+        leaveViewer()
+        screen = Screen.Scan
+    }
+
+    fun changePage(index: Int, change: (ScanPage) -> ScanPage) {
+        val page = scan.getOrNull(index) ?: return
+        scan[index] = change(page)
+        task { saveDraft() }
+    }
+
+    fun useLookEverywhere(filter: ScanFilter) {
+        scan.replaceAll { it.copy(filter = filter) }
+        task { saveDraft() }
+    }
+
+    fun removePage(index: Int) {
+        val page = scan.getOrNull(index) ?: return
+        scan.removeAt(index)
+        if (scan.isEmpty()) return discardScan()
+        task {
+            saveDraft()
+            withContext(Dispatchers.IO) { page.source.delete() }
+        }
+    }
+
+    fun discardScan() {
+        scan.clear()
+        screen = Screen.Home
+        viewModelScope.launch(Dispatchers.IO) {
+            draft.clear()
+            looks.deleteRecursively()
+        }
+    }
+
+    private suspend fun saveDraft() {
+        val pages = scan.toList()
+        withContext(Dispatchers.IO) { draft.save(pages) }
+    }
+
+    /** `page` with its look applied, small enough to try looks quickly. */
+    suspend fun preview(page: ScanPage, filter: ScanFilter, side: Int): File? = try {
+        val small = File(looks, "${page.id}-$side.jpg")
+        withContext(Dispatchers.IO) {
+            looks.mkdirs()
+            if (!small.isFile) Pictures.shrink(page.source, small, side)
+        }
+        val out = File(looks, "${page.id}-$side-${filter.argument}-${page.quarterTurns.mod(4)}.${filter.extension}")
+        if (!out.isFile) {
+            // Finished under another name, so a cancelled one is never mistaken for a picture.
+            val partial = File(looks, "${UUID.randomUUID()}.${filter.extension}")
+            core.filter(small, partial, filter, page.quarterTurns)
+            partial.renameTo(out)
+        }
+        out
+    } catch (_: IOException) {
+        null
+    }
+
+    fun saveScan(name: String, paper: PaperSize) = task {
+        val pages = scan.toList()
+        val work = File(looks, "save-${UUID.randomUUID()}")
+        try {
+            withContext(Dispatchers.IO) { work.mkdirs() }
+            val pictures = pages.mapIndexed { i, page ->
+                if (page.filter == ScanFilter.Original && page.quarterTurns.mod(4) == 0) return@mapIndexed page.source
+                File(work, "$i.${page.filter.extension}").also { core.filter(page.source, it, page.filter, page.quarterTurns) }
+            }
+            val pdf = File(work, "scan.pdf")
+            core.createPdf(pictures, pdf, paper)
+            val document = withContext(Dispatchers.IO) { library.add(pdf, name, pages.size) }
+            scan.clear()
+            withContext(Dispatchers.IO) { draft.clear() }
+            refresh()
+            openDocument(document)
+            backUpIfAutomatic()
+        } finally {
+            withContext(Dispatchers.IO + NonCancellable) { work.deleteRecursively() }
+        }
+    }
+
+    // ── Backup ──────────────────────────────────────────────────────────────────────────────
+
+    enum class BackupTask { Connect, Check, Upload, Restore }
+
+    /** Set by the activity while it is on screen: Google's sign-in works only from one. */
+    var account: GoogleAccount? = null
+    private var waiting: Job? = null
+
+    fun openBackup() {
+        leaveViewer()
+        screen = Screen.Backup
+        if (backup.email != null) runBackup(BackupTask.Check)
+    }
+
+    fun setAutomaticBackup(on: Boolean) {
+        settings.edit { putBoolean(AUTOMATIC, on) }
+        backup = backup.copy(automatic = on)
+        if (on) backUpIfAutomatic()
+    }
+
+    private fun backUpIfAutomatic() {
+        if (backup.email == null || !backup.automatic) return
+        // Several changes in a row become one backup.
+        waiting?.cancel()
+        waiting = viewModelScope.launch {
+            delay(AUTOMATIC_DELAY)
+            runBackup(BackupTask.Upload, quiet = true)
+        }
+    }
+
+    /** `quiet` never interrupts: without consent, or offline, it leaves the documents for next time. */
+    fun runBackup(task: BackupTask, quiet: Boolean = false) {
+        viewModelScope.launch {
+            backupLock.withLock {
+                val account = account ?: return@withLock
+                backup = backup.copy(running = true)
+                try {
+                    when (val answer = account.authorize(backup.email)) {
+                        is Authorization.Granted -> transfer(account, answer.token, task)
+                        is Authorization.AskPerson -> if (!quiet) {
+                            afterConsent = task
+                            consent = answer
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!quiet) message = explainBackup(e)
+                } finally {
+                    backup = backup.copy(running = false)
+                    refresh()
+                }
+            }
+        }
+    }
+
+    /** The person came back from Google's consent screen. */
+    fun consentAnswered(data: Intent?) {
+        val task = afterConsent ?: BackupTask.Connect
+        afterConsent = null
+        val account = account ?: return
+        viewModelScope.launch {
+            backupLock.withLock {
+                backup = backup.copy(running = true)
+                try {
+                    (account.answer(data) as? Authorization.Granted)?.let { transfer(account, it.token, task) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Closing the consent screen is an answer, not a problem.
+                    if ((e as? ApiException)?.statusCode != CommonStatusCodes.CANCELED) message = explainBackup(e)
+                } finally {
+                    backup = backup.copy(running = false)
+                    refresh()
+                }
+            }
+        }
+    }
+
+    private suspend fun transfer(account: GoogleAccount, token: String, task: BackupTask) = withContext(Dispatchers.IO) {
+        try {
+            transferWith(DriveClient(token), task)
+        } catch (e: DriveException) {
+            if (!e.unauthorized) throw e
+            // A cached token Google has since ended: get a fresh one, once.
+            account.discard(token)
+            val fresh = account.authorize(backup.email) as? Authorization.Granted ?: throw e
+            transferWith(DriveClient(fresh.token), task)
+        }
+    }
+
+    private suspend fun transferWith(drive: DriveClient, task: BackupTask) {
+        if (task == BackupTask.Connect) {
+            val email = drive.accountEmail()
+            settings.edit { putString(EMAIL, email) }
+            withContext(Dispatchers.Main) { backup = backup.copy(email = email) }
+        }
+        val plan = BackupPlan.between(library.list(), drive.documents())
+        // A first sign-in only looks: on a new phone the person may want to restore, not upload.
+        if (task == BackupTask.Upload && plan.pending > 0) {
+            val folder = drive.folder()
+            plan.upload.forEach { drive.upload(it, folder) }
+            plan.replace.forEach { (document, copy) -> drive.upload(document, folder, replacing = copy.fileId) }
+            plan.rename.forEach { (document, copy) -> drive.rename(copy.fileId, document.name) }
+        }
+        if (task == BackupTask.Restore) {
+            opened.mkdirs()
+            for (remote in plan.restore) {
+                val file = File(opened, "${UUID.randomUUID()}.pdf")
+                try {
+                    drive.download(remote, file)
+                    library.add(file, remote.name, remote.pages, remote.documentId, remote.addedAt)
+                } finally {
+                    file.delete()
+                }
+            }
+        }
+        val left = BackupPlan.between(library.list(), drive.documents())
+        withContext(Dispatchers.Main) { backup = backup.copy(pending = left.pending, restorable = left.restore.size) }
+    }
+
+    fun disconnect() {
+        val email = backup.email ?: return
+        viewModelScope.launch {
+            waiting?.cancel()
+            backupLock.withLock {
+                settings.edit { remove(EMAIL) }
+                backup = BackupState(automatic = backup.automatic)
+                try {
+                    account?.disconnect(email)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message = explainBackup(e)
+                }
+            }
+        }
+    }
+
+    private fun explainBackup(e: Exception): Message = when {
+        // Google's sign-in reports an app it doesn't know with either of these.
+        e is ApiException && (e.statusCode == CommonStatusCodes.DEVELOPER_ERROR || e.message.orEmpty().contains(UNREGISTERED)) -> Message(R.string.error_not_registered)
+        e is ApiException && e.statusCode == CommonStatusCodes.NETWORK_ERROR -> Message(R.string.error_offline)
+        e is ApiException -> Message(R.string.error_sign_in, e.localizedMessage)
+        e is DriveException && e.status == 403 && "has not been used" in e.message.orEmpty() -> Message(R.string.error_drive_off)
+        e is DriveException && e.status == 403 && "storage quota" in e.message.orEmpty() -> Message(R.string.error_drive_full)
+        e is UnknownHostException || e is ConnectException || e is SocketTimeoutException -> Message(R.string.error_offline)
+        else -> explain(e)
+    }
+
+    private companion object {
+        const val PDF = "application/pdf"
+        const val EMAIL = "googleEmail"
+        const val AUTOMATIC = "automaticBackup"
+        const val UNREGISTERED = "28444"
+        const val THUMBNAIL_WIDTH = 240
+        const val AUTOMATIC_DELAY = 3_000L
+
+        /** The other app may still be reading: copies made for sharing are kept for a day. */
+        const val SHARED_FOR = 24 * 60 * 60 * 1000L
+    }
+}

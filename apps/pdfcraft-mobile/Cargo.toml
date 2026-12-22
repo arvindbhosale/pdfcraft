@@ -1,0 +1,17 @@
+[package]
+name = "pdfcraft-mobile"
+description = "PdfCraft's PDF core for the Android app: page rendering, scans to PDF and scan clean-up, as one small program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+pdfcraft-cos = { workspace = true }
+pdfcraft-create = { workspace = true }
+pdfcraft-render = { workspace = true }
+craft-image-codecs = { workspace = true }
+serde_json = { workspace = true }

@@ -6714,6 +6714,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfcraft-mobile"
+version = "0.23.1"
+dependencies = [
+ "craft-image-codecs",
+ "pdfcraft-cos",
+ "pdfcraft-create",
+ "pdfcraft-render",
+ "serde_json",
+]
+
+[[package]]
 name = "pdfcraft-model"
 version = "0.23.1"
 dependencies = [

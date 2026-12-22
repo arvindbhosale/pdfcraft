@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PDF Craft</string>
+
+    <!-- Actions -->
+    <string name="scan">Scan</string>
+    <string name="open_pdf">Open a PDF</string>
+    <string name="google_backup">Google backup</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+    <string name="save">Save</string>
+    <string name="share">Share</string>
+    <string name="rename">Rename</string>
+    <string name="delete">Delete</string>
+    <string name="discard">Discard</string>
+    <string name="more_for">More for %1$s</string>
+    <string name="save_copy">Save a copy to this phone</string>
+    <string name="add_to_library">Add to library</string>
+
+    <!-- Library -->
+    <string name="library_empty_title">No documents yet</string>
+    <string name="library_empty_text">Scan a page with the camera, or open a PDF from this phone.</string>
+    <plurals name="page_count">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+    <string name="protected_document">Password protected</string>
+    <string name="delete_title">Delete “%1$s”?</string>
+    <string name="delete_text">It is removed from this phone. A copy already in your Google Drive backup stays there.</string>
+    <string name="name">Name</string>
+
+    <!-- Scan -->
+    <string name="new_scan">New scan</string>
+    <string name="add_pages">Add pages</string>
+    <string name="turn_page">Turn page</string>
+    <string name="remove_page">Remove page</string>
+    <string name="page_of">Page %1$d of %2$d</string>
+    <string name="apply_to_all">Use this look on every page</string>
+    <string name="filter_original">Original</string>
+    <string name="filter_clean">Clean</string>
+    <string name="filter_vivid">Vivid</string>
+    <string name="filter_vibrant">Vibrant</string>
+    <string name="filter_contrast">Contrast</string>
+    <string name="filter_brighten">Brighten</string>
+    <string name="filter_greyscale">Greyscale</string>
+    <string name="filter_bw">Black &amp; white</string>
+    <string name="save_scan">Save as PDF</string>
+    <string name="paper_size">Page size</string>
+    <string name="paper_a4">A4</string>
+    <string name="paper_letter">Letter</string>
+    <string name="paper_fit">Same as picture</string>
+    <string name="scan_name">Scan %1$s</string>
+    <string name="discard_scan_title">Discard this scan?</string>
+    <string name="discard_scan_text">The pages you scanned will be lost.</string>
+    <string name="scanner_unavailable_title">Google’s scanner isn’t available</string>
+    <string name="scanner_unavailable_text">It needs Google Play services and at least 1.7 GB of memory. You can still take a photo or choose pictures, but you’ll need to frame the page yourself.</string>
+    <string name="take_photo">Take photo</string>
+    <string name="choose_pictures">Choose pictures</string>
+    <string name="no_camera_app">This phone has no camera app.</string>
+
+    <!-- Viewer and sharing -->
+    <string name="page_label">Page %1$d</string>
+    <string name="page_failed">Page %1$d can’t be shown</string>
+    <string name="password_title">This PDF is protected</string>
+    <string name="password">Password</string>
+    <string name="password_wrong">That password doesn’t open it.</string>
+    <string name="open">Open</string>
+    <string name="share_as">Share “%1$s”</string>
+    <string name="share_pdf">PDF</string>
+    <string name="share_jpeg">JPEG pictures</string>
+    <string name="share_png">PNG pictures</string>
+    <string name="share_pdf_text">One file, all pages</string>
+    <string name="share_jpeg_text">Smaller files, good for photos</string>
+    <string name="share_png_text">Sharpest text, larger files</string>
+    <string name="all_pages">All pages</string>
+    <string name="this_page">Page %1$d only</string>
+    <string name="copying_not_allowed">This document doesn’t allow its pages to be copied as pictures. You can share the PDF.</string>
+    <string name="copy_saved">Copy saved</string>
+
+    <!-- Backup -->
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="backup_intro">Keep a copy of your documents in your own Google Drive.</string>
+    <string name="backup_privacy">PDF Craft can see only the files it puts in Drive itself, not your email or anything else in Drive.</string>
+    <string name="signed_in_as">Signed in as %1$s</string>
+    <string name="backup_where">Backups go to the “%1$s” folder in Google Drive.</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_automatic">Back up new documents automatically</string>
+    <string name="backup_automatic_text">Runs while the app is open.</string>
+    <string name="backup_up_to_date">Every document is backed up.</string>
+    <plurals name="backup_pending">
+        <item quantity="one">%1$d document to back up</item>
+        <item quantity="other">%1$d documents to back up</item>
+    </plurals>
+    <plurals name="restore_documents">
+        <item quantity="one">Restore %1$d document from Drive</item>
+        <item quantity="other">Restore %1$d documents from Drive</item>
+    </plurals>
+    <string name="sign_out">Disconnect Google</string>
+    <string name="sign_out_title">Disconnect Google?</string>
+    <string name="sign_out_text">Backups stop. Copies already in Google Drive stay there.</string>
+    <string name="disconnect">Disconnect</string>
+
+    <!-- Problems -->
+    <string name="error_not_pdf">This file isn’t a readable PDF.</string>
+    <string name="error_not_image">That picture can’t be read.</string>
+    <string name="error_generic">That didn’t work: %1$s</string>
+    <string name="error_offline">Google Drive can’t be reached. Check the internet connection.</string>
+    <string name="error_not_registered">Google doesn’t recognise this copy of the app. Its developer has to register the app’s package name and signing key in Google Cloud first.</string>
+    <string name="error_drive_off">The Google Drive API is turned off for this app. Its developer has to turn it on in Google Cloud.</string>
+    <string name="error_drive_full">Your Google storage is full.</string>
+    <string name="error_sign_in">Google sign-in didn’t finish: %1$s</string>
+</resources>
