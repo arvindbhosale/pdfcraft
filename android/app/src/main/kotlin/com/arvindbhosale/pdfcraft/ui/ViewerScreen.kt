@@ -110,10 +110,10 @@ fun ViewerScreen(name: String, pages: List<PageSize>?, mayCopy: Boolean, asksPas
     }
     if (asksPassword) PasswordDialog(passwordWrong, onConfirm = actions.submitPassword, onDismiss = actions.back)
     if (sharing) {
-        ShareDialog(name, pages?.size ?: 0, current, picturesAllowed = pages != null && mayCopy, onDismiss = { sharing = false }) {
+        ShareDialog(name, pages?.size ?: 0, current, picturesAllowed = pages != null && mayCopy, onDismiss = { sharing = false }, onShare = {
             sharing = false
             actions.share(it)
-        }
+        })
     }
 }
 
