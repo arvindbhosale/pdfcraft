@@ -11,8 +11,7 @@ mkdir -p device
 adb install test-apks/debug/*.apk
 adb install test-apks/androidTest/debug/*.apk
 adb logcat -c || true # Android 8 sometimes refuses, and older lines do no harm
-adb shell am instrument -w -e additionalTestOutputDir "$shots" \
-    "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee device/tests.txt
+adb shell am instrument -w "$package.test/androidx.test.runner.AndroidJUnitRunner" | tee device/tests.txt
 adb logcat -d > device/tests-logcat.txt
 adb pull "$shots" device/ || true
 # `am instrument` succeeds even when tests fail; only its report tells.

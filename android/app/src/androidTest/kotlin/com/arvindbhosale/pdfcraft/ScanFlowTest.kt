@@ -10,6 +10,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -74,8 +75,8 @@ class ScanFlowTest {
 
     private fun screenshot(name: String) {
         rule.waitForIdle()
-        val target = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
-        File(target).mkdirs()
+        // Asked of Android, which creates it: on Android 8 the app can't make this folder itself.
+        val target = File(context.externalMediaDirs.first(), "shots").apply { mkdirs() }
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: rule.onRoot().captureToImage().asAndroidBitmap()
         File(target, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -130,6 +131,8 @@ class ScanFlowTest {
         rule.onNodeWithText("Save as PDF").performClick()
         rule.onNodeWithText("Name").performTextReplacement("Test scan")
         rule.onNodeWithText("Save").performClick()
+        // The scan has a "Page 1" too, so wait for a button only the viewer has.
+        rule.waitUntilExactlyOneExists(hasContentDescription("Sign") and isEnabled(), WAIT)
         rule.waitUntilExactlyOneExists(hasContentDescription("Page 1"), WAIT)
         screenshot("4-viewer")
 
