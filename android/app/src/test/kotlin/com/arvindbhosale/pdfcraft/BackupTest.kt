@@ -87,7 +87,7 @@ class BackupTest {
 
     private fun create(body: ByteArray): String = "file${files.size}".also { files[it] = Stored(JSONObject(String(body))) }
 
-    private fun merge(id: String, body: ByteArray) = JSONObject(String(body)).let { change -> change.keySet().forEach { files.getValue(id).metadata.put(it, change.get(it)) } }
+    private fun merge(id: String, body: ByteArray) = JSONObject(String(body)).let { change -> change.keys().forEach { files.getValue(id).metadata.put(it, change.get(it)) } }
 
     private fun md5(bytes: ByteArray) = Library.md5(temporary.newFile().apply { writeBytes(bytes) })
 
