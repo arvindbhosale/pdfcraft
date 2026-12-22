@@ -21,6 +21,8 @@ for abi in "$@"; do
     esac
     name=$(echo "$target" | tr a-z- A-Z_)
     export "CARGO_TARGET_${name}_LINKER=$tools/$clang$min_sdk-clang"
+    # The cryptography library is C: its build asks for the compiler by these names.
+    export "CC_${target//-/_}=$tools/$clang$min_sdk-clang" "CXX_${target//-/_}=$tools/$clang$min_sdk-clang++" "AR_${target//-/_}=$tools/llvm-ar"
     # Phones with 16 KB memory pages can't load a program laid out for 4 KB ones.
     export "CARGO_TARGET_${name}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384 -C strip=symbols"
     (cd "$here/.." && cargo build --locked --release -p pdfcraft-mobile --target "$target")
