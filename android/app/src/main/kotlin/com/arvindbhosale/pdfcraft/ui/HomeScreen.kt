@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -201,7 +202,8 @@ fun HomeScreen(state: HomeState, actions: HomeActions) {
         when {
             state.toolsTab -> ToolList(Modifier.padding(inset), actions)
             state.documents == null -> Unit
-            else -> LibraryGrid(state, shown, picked, Modifier.padding(inset), { chosen = it }, { asked = it }, { trash(listOf(it)) }, actions)
+            // A folder opens at its top, however far the library was scrolled.
+            else -> key(shelf.folder, shelf.trash) { LibraryGrid(state, shown, picked, Modifier.padding(inset), { chosen = it }, { asked = it }, { trash(listOf(it)) }, actions) }
         }
     }
     asked?.let { Dialogs(it, state, actions, open = { next -> asked = next }) { done -> asked = null; if (done) stopChoosing() } }
