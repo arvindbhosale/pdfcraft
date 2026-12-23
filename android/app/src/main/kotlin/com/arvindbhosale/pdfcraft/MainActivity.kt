@@ -3,6 +3,7 @@ package com.arvindbhosale.pdfcraft
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -31,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,22 +41,33 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
+import androidx.core.net.toUri
 import com.arvindbhosale.pdfcraft.backup.DriveClient
 import com.arvindbhosale.pdfcraft.backup.GoogleAccount
 import com.arvindbhosale.pdfcraft.data.Library
 import com.arvindbhosale.pdfcraft.ui.BackupActions
 import com.arvindbhosale.pdfcraft.ui.BackupScreen
+import com.arvindbhosale.pdfcraft.ui.ChooseScreen
 import com.arvindbhosale.pdfcraft.ui.HomeActions
 import com.arvindbhosale.pdfcraft.ui.HomeScreen
+import com.arvindbhosale.pdfcraft.ui.HomeState
 import com.arvindbhosale.pdfcraft.ui.PdfCraftTheme
 import com.arvindbhosale.pdfcraft.ui.ScanActions
 import com.arvindbhosale.pdfcraft.ui.ScanScreen
 import com.arvindbhosale.pdfcraft.ui.PasswordDialog
+import com.arvindbhosale.pdfcraft.ui.QrScreen
+import com.arvindbhosale.pdfcraft.ui.ScannedDialog
 import com.arvindbhosale.pdfcraft.ui.ShareChoice
 import com.arvindbhosale.pdfcraft.ui.SignActions
 import com.arvindbhosale.pdfcraft.ui.SignScreen
+import com.arvindbhosale.pdfcraft.ui.ToolActions
+import com.arvindbhosale.pdfcraft.ui.ToolScreen
 import com.arvindbhosale.pdfcraft.ui.ViewerActions
 import com.arvindbhosale.pdfcraft.ui.ViewerScreen
+import com.arvindbhosale.pdfcraft.update.UpdateState
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -85,7 +98,8 @@ class MainActivity : ComponentActivity() {
         if (taken && file != null) model.addPages(listOf(Uri.fromFile(file)))
     }
     private val gallery = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) model.addPages(it) }
-    private val openPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(model::importPdf) }
+    private val importFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) model.importFiles(it) }
+    private val qrPicture = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(model::readQr) }
     private val saveCopy = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { target ->
         val source = copySource
         copySource = null
@@ -129,6 +143,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE || intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            val sent = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?: listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            sent.filter { it.scheme == "content" }.takeIf { it.isNotEmpty() }?.let(model::importFiles)
+            return
+        }
         val uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -147,6 +167,31 @@ class MainActivity : ComponentActivity() {
         GmsDocumentScanning.getClient(options).getStartScanIntent(this)
             .addOnSuccessListener { scanner.launch(IntentSenderRequest.Builder(it).build()) }
             .addOnFailureListener { plainCapture = true }
+    }
+
+    private fun scanQr() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { code -> code.rawValue?.let { model.scannedCode = it } ?: run { model.message = Message(R.string.qr_not_found) } }
+            .addOnFailureListener { model.message = Message(R.string.qr_scanner_unavailable) }
+    }
+
+    /** Android asks the person to confirm, and the first time to allow this app to install updates. */
+    private fun install(apk: File) {
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uriOf(apk), "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            model.message = Message(R.string.update_failed, getString(R.string.no_installer))
+        }
+    }
+
+    private fun openLink(link: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            model.message = Message(R.string.no_browser)
+        }
     }
 
     private fun takePhoto() {
@@ -197,13 +242,21 @@ class MainActivity : ComponentActivity() {
                 consent.launch(IntentSenderRequest.Builder(it.screen).build())
             }
         }
+        // Keeps the library's place while a document or a tool is open.
+        val places = rememberSaveableStateHolder()
         Box(Modifier.fillMaxSize()) {
             when (val screen = model.screen) {
-                Screen.Home -> Home()
+                Screen.Home -> places.SaveableStateProvider("home") { Home() }
                 Screen.Scan -> Scan()
                 Screen.Backup -> Backup()
                 is Screen.Viewer -> Viewer(screen.document)
                 is Screen.Sign -> Sign(screen.document, screen.page)
+                is Screen.Choose -> Choose(screen.tool)
+                is Screen.UseTool -> UseTool(screen)
+                Screen.CreateQr -> {
+                    BackHandler(onBack = model::goHome)
+                    QrScreen(share = { model.shareQr(it) }, back = model::goHome)
+                }
             }
             if (model.busy) LinearProgressIndicator(Modifier.align(Alignment.TopCenter).safeDrawingPadding().fillMaxWidth())
         }
@@ -211,8 +264,19 @@ class MainActivity : ComponentActivity() {
             val close = { model.message = null }
             AlertDialog(
                 onDismissRequest = close,
-                text = { Text(stringResource(message.text, *listOfNotNull(message.detail).toTypedArray())) },
+                text = { Text(stringResource(message.text, *message.details)) },
                 confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.ok)) } },
+            )
+        }
+        model.scannedCode?.let { text ->
+            val link = remember(text) { text.trim().toUri().takeIf { it.scheme?.lowercase() in listOf("http", "https") && !it.host.isNullOrEmpty() } }
+            val close = { model.scannedCode = null }
+            ScannedDialog(
+                text, open = link?.let { { openLink(it) } }, close = close,
+                copy = {
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
+                    close()
+                },
             )
         }
         if (plainCapture) PlainCapture()
@@ -240,21 +304,72 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Home() = HomeScreen(
-        model.documents,
+        HomeState(model.documents, model.folders, model.shelf, model.sort, model.grid, model.backedUp, model.update, BuildConfig.VERSION_NAME, model.toolsTab),
         remember {
             HomeActions(
                 scan = ::startScan,
-                openPdf = { openPdf.launch(arrayOf("application/pdf")) },
+                importFiles = { importFiles.launch(arrayOf("application/pdf", "image/*")) },
                 backup = model::openBackup,
+                show = { model.shelf = it },
+                showTools = { model.toolsTab = it },
+                arrange = model::arrange,
                 open = { model.openDocument(it) },
                 share = { document, choice -> share(document.file, document.name, choice) },
+                sharePdfs = { model.sharePdfs(it) },
                 saveCopy = { copyOut(it.file, it.name) },
                 rename = { document, name -> model.rename(document, name) },
+                setFavourite = { ids, on -> model.setFavourite(ids, on) },
+                changeTags = { ids, add, remove -> model.changeTags(ids, add, remove) },
+                renameTag = model::renameTag,
+                move = { ids, folder -> model.move(ids, folder) },
+                addFolder = { model.addFolder(it) },
+                renameFolder = model::renameFolder,
+                trash = { model.trash(it) },
+                putBack = { model.putBack(it) },
                 delete = { model.delete(it) },
+                merge = { documents, name -> model.merge(documents, name) },
+                tool = model::chooseFor,
+                toolFor = { tool, document -> model.startTool(tool, document) },
+                scanQr = ::scanQr,
+                readQr = { qrPicture.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                createQr = model::openQrMaker,
+                checkForUpdate = { model.checkForUpdate() },
+                downloadUpdate = model::downloadUpdate,
+                installUpdate = { (model.update as? UpdateState.Ready)?.let { install(it.apk) } },
                 thumbnail = { model.thumbnail(it).toImage() },
             )
         },
     )
+
+    @Composable
+    private fun Choose(tool: Tool) {
+        BackHandler(onBack = model::goHome)
+        ChooseScreen(
+            tool, model.documents.orEmpty(), { model.thumbnail(it).toImage() }, onChoose = { model.startTool(tool, it) }, onMerge = { documents, name -> model.merge(documents, name) },
+            back = model::goHome,
+        )
+    }
+
+    @Composable
+    private fun UseTool(screen: Screen.UseTool) {
+        val document = screen.document
+        BackHandler { model.leaveTool(screen) }
+        ToolScreen(
+            screen.tool, document.name, remember(document) { document.file.length() }, document.info, document.asksPassword, document.passwordWrong, model.busy,
+            remember(screen) {
+                ToolActions(
+                    back = { model.leaveTool(screen) },
+                    submitPassword = { model.submitPassword(document, it) },
+                    split = { model.split(document, it) },
+                    arrange = { model.arrangePages(document, it) },
+                    compress = { model.compress(document, it) },
+                    protect = { model.protect(document, it) },
+                    unprotect = { model.unprotect(document) },
+                    page = { page, width -> model.page(document, page, width).toImage() },
+                )
+            },
+        )
+    }
 
     @Composable
     private fun Scan() {
@@ -282,7 +397,7 @@ class MainActivity : ComponentActivity() {
     private fun Viewer(document: OpenDocument) {
         BackHandler(onBack = model::goHome)
         ViewerScreen(
-            document.name, document.info?.pages, document.info?.mayCopy != false, document.info?.signatures.orEmpty(), document.asksPassword, document.passwordWrong,
+            document.name, document.info?.pages, document.info?.mayCopy != false, document.info?.encrypted == true, document.info?.signatures.orEmpty(), document.asksPassword, document.passwordWrong,
             remember(document) {
                 ViewerActions(
                     back = model::goHome,
@@ -290,6 +405,7 @@ class MainActivity : ComponentActivity() {
                     saveCopy = { copyOut(document.file, document.name) },
                     addToLibrary = if (document.library == null) ({ model.addToLibrary(document) }) else null,
                     sign = { model.startSigning(document, it) },
+                    tool = { model.startTool(it, document) },
                     submitPassword = { model.submitPassword(document, it) },
                     page = { page, width -> model.page(document, page, width).toImage() },
                 )

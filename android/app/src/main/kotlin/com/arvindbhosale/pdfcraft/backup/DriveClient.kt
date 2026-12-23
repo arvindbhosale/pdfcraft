@@ -15,6 +15,9 @@ class DriveException(val status: Int, message: String) : IOException(message) {
     val unauthorized get() = status == 401
 }
 
+/** Bytes used in the whole Google account, of `limit`; null when Google doesn't say. */
+data class DriveAccount(val email: String, val used: Long?, val limit: Long?)
+
 /**
  * The few Google Drive calls a backup needs, with the `drive.file` permission: the app sees only
  * files it made itself, never the rest of the person's Drive.
@@ -23,7 +26,16 @@ class DriveException(val status: Int, message: String) : IOException(message) {
  */
 class DriveClient(private val token: String, private val api: String = "https://www.googleapis.com") {
 
-    fun accountEmail(): String = get("$api/drive/v3/about?fields=user(emailAddress)").getJSONObject("user").getString("emailAddress")
+    fun account(): DriveAccount {
+        val about = get("$api/drive/v3/about?fields=user(emailAddress),storageQuota(limit,usage)")
+        val quota = about.optJSONObject("storageQuota")
+        return DriveAccount(
+            about.getJSONObject("user").getString("emailAddress"),
+            // Google sends these as text, and no limit for an account without one.
+            used = quota?.optString("usage")?.toLongOrNull(),
+            limit = quota?.optString("limit")?.toLongOrNull(),
+        )
+    }
 
     /** The visible Drive folder the backups go to, made on first use. */
     fun folder(): String {
@@ -46,15 +58,20 @@ class DriveClient(private val token: String, private val api: String = "https://
                 size = file.optString("size").toLongOrNull() ?: 0,
                 md5 = file.optString("md5Checksum"),
                 pages = properties.optString("pages").toIntOrNull() ?: 0,
+                folder = Library.cleanLabel(properties.optString("folder")),
+                tags = Library.cleanTags((0 until Library.MAX_TAGS).map { properties.optString("tag$it") }),
+                favourite = properties.optString("favourite") == "1",
+                deleted = properties.optString("deleted") == "1",
             )
         }
 
     /** Upload `document`, over the Drive file `replacing` if given, and check that it arrived whole. */
     fun upload(document: Document, folder: String, replacing: String? = null) {
-        val metadata = JSONObject().put("name", "${document.name}.pdf")
+        val metadata = describe(document, replacing == null)
         if (replacing == null) {
-            val properties = JSONObject().put(KIND, "document").put("documentId", document.id).put("addedAt", "${document.addedAt}").put("pages", "${document.pages}")
-            metadata.put("parents", JSONArray().put(folder)).put("mimeType", PDF).put("appProperties", properties)
+            val properties = metadata.getJSONObject("appProperties")
+            properties.put(KIND, "document").put("documentId", document.id).put("addedAt", "${document.addedAt}").put("pages", "${document.pages}")
+            metadata.put("parents", JSONArray().put(folder)).put("mimeType", PDF)
         }
         val target = if (replacing == null) "files" else "files/$replacing"
         val start = open(if (replacing == null) "POST" else "PATCH", "$api/upload/drive/v3/$target?uploadType=resumable&fields=id,md5Checksum")
@@ -80,8 +97,21 @@ class DriveClient(private val token: String, private val api: String = "https://
         if (stored.getString("md5Checksum") != document.md5) throw IOException("${document.name} did not arrive whole in Google Drive")
     }
 
-    fun rename(fileId: String, name: String) {
-        send("PATCH", "$api/drive/v3/files/$fileId?fields=id", JSONObject().put("name", "$name.pdf"))
+    /** The name and the filing of a document. A property is taken off a file by sending null. */
+    private fun describe(document: Document, new: Boolean): JSONObject {
+        val filing = mapOf("folder" to document.folder, "favourite" to "1".takeIf { document.favourite }) +
+            (0 until Library.MAX_TAGS).associate { "tag$it" to document.tags.getOrNull(it) }
+        val properties = JSONObject()
+        for ((name, value) in filing) if (value != null || !new) properties.put(name, value ?: JSONObject.NULL)
+        return JSONObject().put("name", "${document.name}.pdf").put("appProperties", properties)
+    }
+
+    fun update(fileId: String, document: Document) {
+        send("PATCH", "$api/drive/v3/files/$fileId?fields=id", describe(document, new = false))
+    }
+
+    fun markDeleted(fileId: String) {
+        send("PATCH", "$api/drive/v3/files/$fileId?fields=id", JSONObject().put("appProperties", JSONObject().put("deleted", "1")))
     }
 
     fun download(document: RemoteDocument, target: File) {

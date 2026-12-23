@@ -85,6 +85,9 @@ private fun Note(text: String) =
 private fun Connected(state: BackupState, email: String, folder: String, actions: BackupActions, leave: () -> Unit) {
     Text(stringResource(R.string.signed_in_as, email), style = MaterialTheme.typography.titleMedium)
     Note(stringResource(R.string.backup_where, folder))
+    if (state.used != null) {
+        Note(if (state.limit != null) stringResource(R.string.drive_space, fileSize(state.used), fileSize(state.limit)) else stringResource(R.string.drive_space_unlimited, fileSize(state.used)))
+    }
     if (state.pending != null) {
         val status = if (state.pending == 0) stringResource(R.string.backup_up_to_date) else pluralStringResource(R.plurals.backup_pending, state.pending, state.pending)
         Text(status, modifier = Modifier.padding(top = 24.dp))

@@ -3,6 +3,7 @@ package com.arvindbhosale.pdfcraft
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.annotation.StringRes
@@ -19,11 +20,13 @@ import com.arvindbhosale.pdfcraft.backup.BackupPlan
 import com.arvindbhosale.pdfcraft.backup.DriveClient
 import com.arvindbhosale.pdfcraft.backup.DriveException
 import com.arvindbhosale.pdfcraft.backup.GoogleAccount
+import com.arvindbhosale.pdfcraft.core.CompressQuality
 import com.arvindbhosale.pdfcraft.core.CoreException
 import com.arvindbhosale.pdfcraft.core.ImageFormat
 import com.arvindbhosale.pdfcraft.core.PaperSize
 import com.arvindbhosale.pdfcraft.core.PdfCore
 import com.arvindbhosale.pdfcraft.core.PdfInfo
+import com.arvindbhosale.pdfcraft.core.QrCode
 import com.arvindbhosale.pdfcraft.core.ScanFilter
 import com.arvindbhosale.pdfcraft.data.BackupState
 import com.arvindbhosale.pdfcraft.data.Certificate
@@ -31,9 +34,16 @@ import com.arvindbhosale.pdfcraft.data.Document
 import com.arvindbhosale.pdfcraft.data.Drawing
 import com.arvindbhosale.pdfcraft.data.Library
 import com.arvindbhosale.pdfcraft.data.Place
+import com.arvindbhosale.pdfcraft.data.PlacedPage
 import com.arvindbhosale.pdfcraft.data.ScanDraft
 import com.arvindbhosale.pdfcraft.data.ScanPage
+import com.arvindbhosale.pdfcraft.data.Shelf
 import com.arvindbhosale.pdfcraft.data.SignatureStore
+import com.arvindbhosale.pdfcraft.data.SortOrder
+import com.arvindbhosale.pdfcraft.ui.fileSize
+import com.arvindbhosale.pdfcraft.update.Release
+import com.arvindbhosale.pdfcraft.update.UpdateState
+import com.arvindbhosale.pdfcraft.update.Updates
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import java.io.File
@@ -53,7 +63,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Text for the person, resolved where it is shown. */
-data class Message(@param:StringRes val text: Int, val detail: String? = null)
+class Message(@param:StringRes val text: Int, vararg val details: String)
+
+/** What the app can do with a PDF, besides showing, sharing and signing it. */
+enum class Tool { Merge, Split, Pages, Compress, Protect, Unprotect }
 
 /** A PDF on screen. `library` is null for a file another app sent, until it is added. */
 class OpenDocument(val file: File, val name: String, val library: Document?, val cache: File) {
@@ -69,6 +82,13 @@ sealed interface Screen {
     data object Backup : Screen
     data class Viewer(val document: OpenDocument) : Screen
     data class Sign(val document: OpenDocument, val page: Int) : Screen
+
+    /** Choosing the document for a tool, or the documents to merge. */
+    data class Choose(val tool: Tool) : Screen
+
+    /** `fromViewer`: going back shows the document again. */
+    data class UseTool(val tool: Tool, val document: OpenDocument, val fromViewer: Boolean) : Screen
+    data object CreateQr : Screen
 }
 
 /** Something ready to go to another app. */
@@ -84,10 +104,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val looks = File(app.cacheDir, "looks")
     private val shared = File(app.cacheDir, "shared")
     private val opened = File(app.cacheDir, "opened")
+    private val updates = Updates(File(app.cacheDir, "update"))
     private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** Everything in the library, the trash too. Null until it is read. */
     var documents by mutableStateOf<List<Document>?>(null)
         private set
+    var folders by mutableStateOf<List<String>>(emptyList())
+        private set
+    var shelf by mutableStateOf(Shelf())
+    var toolsTab by mutableStateOf(false)
+    var sort by mutableStateOf(SortOrder.entries.firstOrNull { it.name == settings.getString(SORT, null) } ?: SortOrder.Newest)
+        private set
+    var grid by mutableStateOf(settings.getBoolean(GRID, false))
+        private set
+
+    /** The documents known to be in Google Drive; empty without a Google account. */
+    var backedUp by mutableStateOf<Set<String>>(settings.getStringSet(BACKED_UP, null).orEmpty().toSet())
+        private set
+    var update by mutableStateOf<UpdateState?>(null)
+        private set
+
+    /** The text of a QR code just read. */
+    var scannedCode by mutableStateOf<String?>(null)
     var screen by mutableStateOf<Screen>(Screen.Home)
         private set
     val scan = mutableStateListOf<ScanPage>()
@@ -114,6 +153,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             listOf(opened, looks).forEach { it.deleteRecursively() }
             val old = System.currentTimeMillis() - SHARED_FOR
             listOf(shared, File(app.cacheDir, "camera")).flatMap { it.listFiles().orEmpty().asList() }.filter { it.lastModified() < old }.forEach { it.deleteRecursively() }
+            library.deleteTrashedBefore(System.currentTimeMillis() - TRASHED_FOR).forEach { File(thumbnails, it).deleteRecursively() }
             draft.load()
         }
         scan += pages
@@ -124,7 +164,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refresh() {
-        documents = withContext(Dispatchers.IO) { library.list() }
+        val (all, names) = withContext(Dispatchers.IO) { library.list().let { it to library.folders(it) } }
+        documents = all
+        folders = names
+        // The folder or tag on screen can have gone.
+        if (shelf.folder != null && shelf.folder !in names || shelf.tag != null && all.none { shelf.tag in it.tags }) shelf = Shelf()
     }
 
     /** Run `work` with the busy sign up, turning what goes wrong into a message. */
@@ -150,6 +194,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         e is CoreException && e.code == "not-an-id" -> Message(R.string.error_not_certificate)
         e is CoreException && e.code == "id-expired" -> Message(R.string.error_certificate_expired)
         e is CoreException && e.code == "signing-not-allowed" -> Message(R.string.error_signing_not_allowed)
+        e is CoreException && e.code == "change-not-allowed" -> Message(R.string.error_change_not_allowed)
+        e is CoreException && e.code == "signed" -> Message(R.string.error_signed)
+        e is CoreException && e.code == "not-smaller" -> Message(R.string.error_not_smaller)
+        e is CoreException && e.code == "merge-protected" -> Message(R.string.error_merge_protected, e.message.orEmpty())
+        e is CoreException && e.code == "merge-not-allowed" -> Message(R.string.error_merge_not_allowed, e.message.orEmpty())
+        e is CoreException && e.code == "merge-unreadable" -> Message(R.string.error_merge_unreadable, e.message.orEmpty())
         else -> Message(R.string.error_generic, e.localizedMessage ?: e.javaClass.simpleName)
     }
 
@@ -158,19 +208,46 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun openDocument(document: Document, password: String? = null) =
         show(OpenDocument(document.file, document.name, document, File(opened, UUID.randomUUID().toString())).also { it.password = password })
 
-    /** A PDF chosen on the phone goes into the library. */
-    fun importPdf(uri: Uri) = task {
-        val (file, name) = receive(uri)
-        val pages = try {
-            core.info(file).pages.size
-        } catch (e: CoreException) {
-            if (!e.needsPassword) throw e.also { file.delete() }
-            0
+    /** PDFs and pictures chosen on the phone: PDFs go into the library, pictures into a scan. */
+    fun importFiles(uris: List<Uri>) = task {
+        val (pictures, pdfs) = withContext(Dispatchers.IO) { uris.partition { context.contentResolver.getType(it)?.startsWith("image/") == true } }
+        val folder = shelf.folder
+        val added = mutableListOf<Document>()
+        var failed: Exception? = null
+        var failures = 0
+        for (uri in pdfs) {
+            try {
+                added += importPdf(uri, folder)
+            } catch (e: IOException) {
+                // One unreadable file doesn't stop the others.
+                failed = e
+                failures++
+            }
         }
-        val document = withContext(Dispatchers.IO) { library.add(file, name, pages) }
-        refresh()
-        openDocument(document)
-        backUpIfAutomatic()
+        if (added.isNotEmpty()) {
+            refresh()
+            backUpIfAutomatic()
+        }
+        when {
+            pictures.isNotEmpty() -> addPages(pictures)
+            uris.size == 1 && added.isNotEmpty() -> openDocument(added.single())
+        }
+        failed?.let { message = if (uris.size == 1) explain(it) else Message(R.string.import_failed, "$failures", "${pdfs.size}") }
+    }
+
+    private suspend fun importPdf(uri: Uri, folder: String?): Document {
+        val (file, name) = receive(uri)
+        try {
+            val pages = try {
+                core.info(file).pages.size
+            } catch (e: CoreException) {
+                if (!e.needsPassword) throw e
+                0
+            }
+            return withContext(Dispatchers.IO) { library.add(file, name, pages, inFolder = folder) }
+        } finally {
+            withContext(Dispatchers.IO + NonCancellable) { file.delete() }
+        }
     }
 
     /** A PDF another app sent is only shown; adding it to the library is the person's choice. */
@@ -197,18 +274,51 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         file to Library.cleanName(name.orEmpty())
     }
 
-    fun rename(document: Document, name: String) = task {
-        withContext(Dispatchers.IO) { library.rename(document.id, name) }
+    /** Change how documents are filed, show it, and let the backup follow. */
+    private fun organise(change: () -> Unit) = task {
+        withContext(Dispatchers.IO) { change() }
         refresh()
         backUpIfAutomatic()
     }
 
-    fun delete(document: Document) = task {
-        withContext(Dispatchers.IO) {
-            library.delete(document.id)
-            File(thumbnails, document.id).deleteRecursively()
+    fun rename(document: Document, name: String) = organise { library.rename(document.id, name) }
+
+    fun setFavourite(ids: Collection<String>, favourite: Boolean) = organise { library.setFavourite(ids, favourite) }
+
+    fun changeTags(ids: Collection<String>, add: Collection<String>, remove: Collection<String>) = organise { library.changeTags(ids, add, remove) }
+
+    /** `to` is null to take the tag off every document. */
+    fun renameTag(tag: String, to: String?) {
+        if (shelf.tag == tag) shelf = shelf.copy(tag = to?.let(Library::cleanLabel))
+        organise { library.renameTag(tag, to) }
+    }
+
+    fun move(ids: Collection<String>, folder: String?) = organise { library.move(ids, folder) }
+
+    fun addFolder(name: String) = organise { library.addFolder(name) }
+
+    /** `to` is null to remove the folder and keep its documents. */
+    fun renameFolder(name: String, to: String?) {
+        if (shelf.folder == name) shelf = Shelf(folder = to?.let(Library::cleanLabel))
+        organise { library.renameFolder(name, to) }
+    }
+
+    fun trash(ids: Collection<String>) = organise { library.trash(ids) }
+
+    fun putBack(ids: Collection<String>) = organise { library.putBack(ids) }
+
+    fun delete(ids: Collection<String>) = organise {
+        library.delete(ids)
+        ids.forEach { File(thumbnails, it).deleteRecursively() }
+    }
+
+    fun arrange(sort: SortOrder, grid: Boolean) {
+        this.sort = sort
+        this.grid = grid
+        settings.edit {
+            putString(SORT, sort.name)
+            putBoolean(GRID, grid)
         }
-        refresh()
     }
 
     /** The first page, small, or null when it can't be drawn (a protected or damaged document). */
@@ -262,6 +372,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val document = when (val left = screen) {
             is Screen.Viewer -> left.document
             is Screen.Sign -> left.document
+            is Screen.UseTool -> left.document
             else -> return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -273,6 +384,121 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun goHome() {
         leaveViewer()
         screen = Screen.Home
+    }
+
+    // ── Tools ───────────────────────────────────────────────────────────────────────────────
+
+    fun chooseFor(tool: Tool) {
+        screen = Screen.Choose(tool)
+    }
+
+    fun startTool(tool: Tool, document: Document) = OpenDocument(document.file, document.name, document, File(opened, UUID.randomUUID().toString())).let {
+        leaveViewer()
+        screen = Screen.UseTool(tool, it, fromViewer = false)
+        load(it)
+    }
+
+    fun startTool(tool: Tool, document: OpenDocument) {
+        screen = Screen.UseTool(tool, document, fromViewer = true)
+    }
+
+    fun leaveTool(tool: Screen.UseTool) {
+        if (tool.fromViewer) screen = Screen.Viewer(tool.document) else goHome()
+    }
+
+    /** Make a new document with `write` and show it. `password` is what the new one opens with. */
+    private suspend fun make(name: String, folder: String?, password: String?, write: suspend (File) -> Unit): Document {
+        withContext(Dispatchers.IO) { opened.mkdirs() }
+        val file = File(opened, "${UUID.randomUUID()}.pdf")
+        try {
+            write(file)
+            val pages = if (password == null) core.info(file).pages.size else 0
+            val made = withContext(Dispatchers.IO) { library.add(file, name, pages, inFolder = folder) }
+            refresh()
+            openDocument(made, password)
+            backUpIfAutomatic()
+            return made
+        } finally {
+            withContext(Dispatchers.IO + NonCancellable) { file.delete() }
+        }
+    }
+
+    /** The password a changed copy still has: a document opened with one keeps it. */
+    private fun keptPassword(document: OpenDocument) = document.password.takeIf { document.info?.encrypted == true }
+
+    fun merge(documents: List<Document>, name: String) = task {
+        make(name, documents.map { it.folder }.distinct().singleOrNull(), null) { out -> core.merge(documents.map { it.file }, documents.map { it.name }, out) }
+    }
+
+    fun split(document: OpenDocument, parts: List<IntRange>) = task {
+        val work = File(opened, UUID.randomUUID().toString())
+        try {
+            withContext(Dispatchers.IO) { work.mkdirs() }
+            val files = core.split(document.file, parts, work, document.password)
+            withContext(Dispatchers.IO) {
+                // The first part is the newest, so that the parts are listed in order.
+                val now = System.currentTimeMillis()
+                files.zip(parts).forEachIndexed { i, (file, part) ->
+                    val pages = if (part.first == part.last) "${part.first + 1}" else "${part.first + 1}-${part.last + 1}"
+                    val name = context.getString(R.string.split_name, document.name.take(NAME_ROOM), pages)
+                    library.add(file, name, part.count(), addedAt = now - i, inFolder = document.library?.folder)
+                }
+            }
+            toolsTab = false
+            shelf = Shelf(folder = document.library?.folder)
+            goHome()
+            refresh()
+            message = Message(R.string.split_done, "${files.size}")
+            backUpIfAutomatic()
+        } finally {
+            withContext(Dispatchers.IO + NonCancellable) { work.deleteRecursively() }
+        }
+    }
+
+    fun arrangePages(document: OpenDocument, pages: List<PlacedPage>) = task {
+        val name = context.getString(R.string.pages_name, document.name.take(NAME_ROOM))
+        make(name, document.library?.folder, keptPassword(document)) { core.arrange(document.file, pages, it, document.password) }
+    }
+
+    fun compress(document: OpenDocument, quality: CompressQuality) = task {
+        val name = context.getString(R.string.compressed_name, document.name.take(NAME_ROOM))
+        val before = document.file.length()
+        val made = make(name, document.library?.folder, keptPassword(document)) { core.compress(document.file, quality, it, document.password) }
+        message = Message(R.string.compressed, fileSize(before), fileSize(made.size))
+    }
+
+    fun protect(document: OpenDocument, newPassword: String) = task {
+        val name = context.getString(R.string.protected_name, document.name.take(NAME_ROOM))
+        make(name, document.library?.folder, newPassword) { core.protect(document.file, newPassword, it, document.password) }
+    }
+
+    fun unprotect(document: OpenDocument) = task {
+        val name = context.getString(R.string.unprotected_name, document.name.take(NAME_ROOM))
+        make(name, document.library?.folder, null) { core.unprotect(document.file, it, document.password) }
+    }
+
+    // ── QR codes ────────────────────────────────────────────────────────────────────────────
+
+    fun openQrMaker() {
+        screen = Screen.CreateQr
+    }
+
+    fun shareQr(code: QrCode) = task {
+        val file = withContext(Dispatchers.IO) { File(shareFolder(), "QR code.png").also { Pictures.write(code, it) } }
+        outgoing = Outgoing(listOf(file), ImageFormat.Png.mimeType)
+    }
+
+    fun readQr(picture: Uri) = task {
+        val text = withContext(Dispatchers.IO) {
+            val file = File(opened.apply { mkdirs() }, "${UUID.randomUUID()}.jpg")
+            try {
+                Pictures.toUprightJpeg(context, picture, file)
+                Pictures.readQr(file)
+            } finally {
+                file.delete()
+            }
+        }
+        if (text != null) scannedCode = text else message = Message(R.string.qr_not_found)
     }
 
     // ── Signing ─────────────────────────────────────────────────────────────────────────────
@@ -327,7 +553,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             )
             val name = context.getString(R.string.signed_name, document.name)
             val pages = if (document.password == null) document.info?.pages?.size ?: 0 else 0
-            val signed = withContext(Dispatchers.IO) { library.add(file, name, pages) }
+            val signed = withContext(Dispatchers.IO) { library.add(file, name, pages, inFolder = document.library?.folder) }
             refresh()
             openDocument(signed, document.password)
             backUpIfAutomatic()
@@ -343,6 +569,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun sharePdf(file: File, name: String) = task {
         val copy = withContext(Dispatchers.IO) { file.copyTo(File(shareFolder(), "$name.pdf")) }
         outgoing = Outgoing(listOf(copy), PDF)
+    }
+
+    fun sharePdfs(documents: List<Document>) = task {
+        val copies = withContext(Dispatchers.IO) {
+            val folder = shareFolder()
+            // Two documents can have the same name; two files in a folder can't.
+            val used = HashSet<String>()
+            documents.map { document ->
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) document.name else "${document.name} ($it)" }.first { used.add(it.lowercase()) }
+                document.file.copyTo(File(folder, "$name.pdf"))
+            }
+        }
+        outgoing = Outgoing(copies, PDF)
     }
 
     /** `page` is null for all of them. */
@@ -442,7 +681,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
             val pdf = File(work, "scan.pdf")
             core.createPdf(pictures, pdf, paper)
-            val document = withContext(Dispatchers.IO) { library.add(pdf, name, pages.size) }
+            val document = withContext(Dispatchers.IO) { library.add(pdf, name, pages.size, inFolder = shelf.folder) }
             scan.clear()
             withContext(Dispatchers.IO) { draft.clear() }
             refresh()
@@ -545,18 +784,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun transferWith(drive: DriveClient, task: BackupTask) {
-        if (task == BackupTask.Connect) {
-            val email = drive.accountEmail()
-            settings.edit { putString(EMAIL, email) }
-            withContext(Dispatchers.Main) { backup = backup.copy(email = email) }
+        val about = drive.account()
+        if (task == BackupTask.Connect) settings.edit { putString(EMAIL, about.email) }
+        withContext(Dispatchers.Main) {
+            backup = backup.copy(email = if (task == BackupTask.Connect) about.email else backup.email, used = about.used, limit = about.limit)
         }
-        val plan = BackupPlan.between(library.list(), drive.documents())
+        fun plan() = BackupPlan.between(library.list(), drive.documents(), library.deleted())
+        val plan = plan()
         // A first sign-in only looks: on a new phone the person may want to restore, not upload.
         if (task == BackupTask.Upload && plan.pending > 0) {
             val folder = drive.folder()
             plan.upload.forEach { drive.upload(it, folder) }
             plan.replace.forEach { (document, copy) -> drive.upload(document, folder, replacing = copy.fileId) }
-            plan.rename.forEach { (document, copy) -> drive.rename(copy.fileId, document.name) }
+            plan.describe.forEach { (document, copy) -> drive.update(copy.fileId, document) }
+            plan.markDeleted.forEach { drive.markDeleted(it.fileId) }
         }
         if (task == BackupTask.Restore) {
             opened.mkdirs()
@@ -564,14 +805,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val file = File(opened, "${UUID.randomUUID()}.pdf")
                 try {
                     drive.download(remote, file)
-                    library.add(file, remote.name, remote.pages, remote.documentId, remote.addedAt)
+                    library.add(file, remote.name, remote.pages, remote.documentId, remote.addedAt, remote.folder, remote.tags, remote.favourite)
                 } finally {
                     file.delete()
                 }
             }
         }
-        val left = BackupPlan.between(library.list(), drive.documents())
-        withContext(Dispatchers.Main) { backup = backup.copy(pending = left.pending, restorable = left.restore.size) }
+        val left = plan()
+        settings.edit { putStringSet(BACKED_UP, left.safe) }
+        withContext(Dispatchers.Main) {
+            backup = backup.copy(pending = left.pending, restorable = left.restore.size)
+            backedUp = left.safe
+        }
     }
 
     fun disconnect() {
@@ -579,7 +824,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             waiting?.cancel()
             backupLock.withLock {
-                settings.edit { remove(EMAIL) }
+                settings.edit {
+                    remove(EMAIL)
+                    remove(BACKED_UP)
+                }
+                backedUp = emptySet()
                 backup = BackupState(automatic = backup.automatic)
                 try {
                     account?.disconnect(email)
@@ -603,15 +852,74 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         else -> explain(e)
     }
 
+    // ── Updates ─────────────────────────────────────────────────────────────────────────────
+
+    init {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { updates.clean(BuildConfig.VERSION_CODE) }
+            // A build made on a computer has no place in the releases.
+            if (!BuildConfig.DEBUG) lookForUpdate(asked = false)
+        }
+    }
+
+    /** `asked` says so when there is nothing new, or no connection; otherwise it stays quiet. */
+    private suspend fun lookForUpdate(asked: Boolean) {
+        if (update is UpdateState.Downloading) return
+        try {
+            val release = withContext(Dispatchers.IO) { updates.newerThan(BuildConfig.VERSION_CODE) }
+            if (release == null) {
+                update = null
+                if (asked) message = Message(R.string.update_none)
+                return
+            }
+            val apk = withContext(Dispatchers.IO) { updates.downloaded(release) }
+            update = if (apk != null) UpdateState.Ready(release, apk) else UpdateState.Available(release)
+            // Mobile data is the person's to spend.
+            val network = context.getSystemService(ConnectivityManager::class.java)
+            if (apk == null && !network.isActiveNetworkMetered) download(release)
+        } catch (e: IOException) {
+            if (asked) message = if (e is UnknownHostException || e is ConnectException || e is SocketTimeoutException) Message(R.string.update_offline) else explain(e)
+        }
+    }
+
+    fun checkForUpdate() = task { lookForUpdate(asked = true) }
+
+    fun downloadUpdate() {
+        val release = (update as? UpdateState.Available)?.release ?: return
+        viewModelScope.launch {
+            try {
+                download(release)
+            } catch (e: IOException) {
+                message = Message(R.string.update_failed, e.localizedMessage ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    private suspend fun download(release: Release) {
+        update = UpdateState.Downloading(release)
+        try {
+            update = UpdateState.Ready(release, withContext(Dispatchers.IO) { updates.download(release) })
+        } finally {
+            if (update is UpdateState.Downloading) update = UpdateState.Available(release)
+        }
+    }
+
     private companion object {
         const val PDF = "application/pdf"
         const val EMAIL = "googleEmail"
         const val AUTOMATIC = "automaticBackup"
+        const val BACKED_UP = "backedUp"
+        const val SORT = "sort"
+        const val GRID = "grid"
         const val UNREGISTERED = "28444"
         const val THUMBNAIL_WIDTH = 240
         const val AUTOMATIC_DELAY = 3_000L
 
         /** The other app may still be reading: copies made for sharing are kept for a day. */
         const val SHARED_FOR = 24 * 60 * 60 * 1000L
+        const val TRASHED_FOR = Library.TRASH_DAYS * 24 * 60 * 60 * 1000L
+
+        /** Leaves room for what a tool adds to a name. */
+        const val NAME_ROOM = 90
     }
 }

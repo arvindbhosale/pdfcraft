@@ -104,7 +104,6 @@ fn failures_name_their_kind_and_write_nothing() {
     let d = Dir::new("failures");
     let (junk, out) = (d.path("junk"), d.path("out.pdf"));
     std::fs::write(&junk, b"not a document").unwrap();
-    let code = |r: Result<Value, Value>| r.unwrap_err()["error"].as_str().unwrap().to_owned();
     assert_eq!(code(run(&["info", &junk])), "not-a-pdf");
     assert_eq!(code(run(&["info", &d.path("missing.pdf")])), "read");
     assert_eq!(code(run(&["create", "--out", &out, &junk])), "not-an-image");
@@ -195,7 +194,6 @@ fn a_certificate_made_here_signs_and_later_changes_show() {
     let d = Dir::new("certificate");
     let (pdf, one, two, id) = (d.path("in.pdf"), d.path("one.pdf"), d.path("two.pdf"), d.path("me.p12"));
     run(&["create", "--out", &pdf, &d.photo("p.jpg", 300, 400)]).unwrap();
-    let code = |r: Result<Value, Value>| r.unwrap_err()["error"].as_str().unwrap().to_owned();
     assert_eq!(code(run_with(&["new-id", "--out", &id], r#"{"name":"Asha Rao","idPassword":"short"}"#)), "short-password");
     let made = run_with(&["new-id", "--out", &id], r#"{"name":"Asha Rao","idPassword":"long enough"}"#).unwrap();
     assert_eq!(made["name"], "Asha Rao");
@@ -221,4 +219,117 @@ fn a_certificate_made_here_signs_and_later_changes_show() {
     bytes[at] = b'X';
     std::fs::write(&one, bytes).unwrap();
     assert_eq!(signatures(&one)[0]["intact"], false);
+}
+
+/// Pages of one colour each, so their order shows: page `i` is `i * 40` grey, wider than tall when odd.
+fn numbered(d: &Dir, name: &str, count: u8) -> String {
+    let pictures: Vec<String> = (0..count)
+        .map(|i| {
+            let (w, h) = if i % 2 == 1 { (80, 60) } else { (60, 80) };
+            let page = Image::from_u8(w, h, ChannelLayout::Rgb, vec![i * 40; 60 * 80 * 3]).unwrap();
+            let path = d.path(&format!("{name}-{i}.png"));
+            std::fs::write(&path, craft_image_codecs::encode(&page, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+            path
+        })
+        .collect();
+    let out = d.path(name);
+    let mut args = vec!["create", "--out", &out, "--page", "fit"];
+    args.extend(pictures.iter().map(String::as_str));
+    run(&args).unwrap();
+    out
+}
+
+/// Which numbered page each page is, read off its colour.
+fn order(d: &Dir, pdf: &str, password: &str) -> Vec<u8> {
+    let drawn = run_with(&["render", pdf, "--out", &d.path("order-"), "--width", "40", "--format", "png", "--password-stdin"], password).unwrap();
+    let files = drawn["files"].as_array().unwrap();
+    files
+        .iter()
+        .map(|f| {
+            let picture = image(f["path"].as_str().unwrap());
+            (picture.data()[picture.data().len() / 2] + 20) / 40
+        })
+        .collect()
+}
+
+fn code(r: Result<Value, Value>) -> String {
+    r.unwrap_err()["error"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn documents_are_merged_split_and_rearranged() {
+    let d = Dir::new("tools");
+    let (four, two, out) = (numbered(&d, "four.pdf", 4), numbered(&d, "two.pdf", 2), d.path("out.pdf"));
+
+    let merge = ["merge", "--out", &out, &two, &four];
+    assert_eq!(run_with(&merge, r#"{"names":["Two","Four"]}"#).unwrap()["pages"], 6);
+    assert_eq!(order(&d, &out, ""), [0, 1, 0, 1, 2, 3]);
+
+    let parts = run_with(&["split", &four, "--out", &d.path("part-")], r#"{"parts":[[0,2],[3,3]]}"#).unwrap();
+    let found: Vec<_> = parts["files"].as_array().unwrap().iter().map(|f| order(&d, f["path"].as_str().unwrap(), "")).collect();
+    assert_eq!(found, [vec![0, 1, 2], vec![3]]);
+
+    run_with(&["pages", &four, "--out", &out], r#"{"pages":[[3,0],[0,1],[2,0]]}"#).unwrap();
+    assert_eq!(order(&d, &out, ""), [3, 0, 2]);
+    let shown = run(&["info", &out]).unwrap();
+    assert!(shown["pages"][1][0].as_f64() > shown["pages"][1][1].as_f64(), "the turned page lies on its side");
+    assert!(shown["pages"][2][0].as_f64() < shown["pages"][2][1].as_f64(), "the others don't");
+
+    for bad in [r#"{"pages":[]}"#, r#"{"pages":[[4,0]]}"#, r#"{"pages":[[1,0],[1,0]]}"#, r#"{"pages":[[1,4]]}"#] {
+        assert_eq!(code(run_with(&["pages", &four, "--out", &out], bad)), "usage", "{bad}");
+    }
+    assert_eq!(code(run_with(&["split", &four, "--out", &out], r#"{"parts":[[2,4]]}"#)), "usage");
+}
+
+/// What a person removes before sharing must not still be in the file.
+#[test]
+fn a_removed_page_leaves_the_file() {
+    let d = Dir::new("removed");
+    let (photo, blank, pdf, out) = (d.photo("p.jpg", 900, 1200), d.photo("small.jpg", 20, 30), d.path("in.pdf"), d.path("out.pdf"));
+    run(&["create", "--out", &pdf, &blank, &photo]).unwrap();
+    run_with(&["pages", &pdf, "--out", &out], r#"{"pages":[[0,0]]}"#).unwrap();
+    let kept = std::fs::read(&out).unwrap();
+    let picture = std::fs::read(&photo).unwrap();
+    let mark = &picture[picture.len() / 2..][..64];
+    let holds = |bytes: &[u8]| bytes.windows(mark.len()).any(|w| w == mark);
+    assert!(holds(&std::fs::read(&pdf).unwrap()), "the picture is stored as it came");
+    assert!(!holds(&kept));
+}
+
+#[test]
+fn a_password_is_added_kept_and_removed() {
+    let d = Dir::new("protect");
+    let (plain, locked, turned, open) = (numbered(&d, "plain.pdf", 3), d.path("locked.pdf"), d.path("turned.pdf"), d.path("open.pdf"));
+    run_with(&["protect", &plain, "--out", &locked], r#"{"newPassword":"पासवर्ड 1"}"#).unwrap();
+    assert_eq!(code(run(&["info", &locked])), "needs-password");
+    assert_eq!(run_with(&["info", &locked, "--password-stdin"], "पासवर्ड 1").unwrap()["mayCopy"], true);
+
+    let merge = ["merge", "--out", &open, &plain, &locked];
+    let refused = run_with(&merge, r#"{"names":["Plain","Locked"]}"#).unwrap_err();
+    assert_eq!((refused["error"].as_str(), refused["message"].as_str()), (Some("merge-protected"), Some("Locked")));
+
+    run_with(&["pages", &locked, "--out", &turned], r#"{"password":"पासवर्ड 1","pages":[[2,0],[0,0]]}"#).unwrap();
+    assert_eq!(code(run(&["info", &turned])), "needs-password");
+    assert_eq!(order(&d, &turned, "पासवर्ड 1"), [2, 0]);
+
+    assert_eq!(code(run_with(&["unprotect", &locked, "--out", &open], r#"{"password":"wrong"}"#)), "wrong-password");
+    run_with(&["unprotect", &locked, "--out", &open], r#"{"password":"पासवर्ड 1"}"#).unwrap();
+    assert_eq!(order(&d, &open, ""), [0, 1, 2]);
+}
+
+#[test]
+fn a_large_scan_is_compressed_and_a_small_one_is_left_alone() {
+    let d = Dir::new("compress");
+    let (pdf, out, again) = (d.path("in.pdf"), d.path("out.pdf"), d.path("again.pdf"));
+    // Fine detail at 600 dpi: far more than a screen or a printer needs.
+    let noise = (0..2400u32 * 3200).flat_map(|i| [(i.wrapping_mul(2_654_435_761) >> 25) as u8 + 100; 3]).collect();
+    let photo = d.path("noise.jpg");
+    let picture = Image::from_u8(2400, 3200, ChannelLayout::Rgb, noise).unwrap();
+    std::fs::write(&photo, craft_image_codecs::encode(&picture, Format::Jpeg, &EncodeOptions::default()).unwrap()).unwrap();
+    run(&["create", "--out", &pdf, &photo]).unwrap();
+    let before = std::fs::metadata(&pdf).unwrap().len();
+    let made = run_with(&["compress", &pdf, "--out", &out, "--quality", "screen"], "{}").unwrap();
+    assert!(made["size"].as_u64().unwrap() < before / 2, "{made} from {before}");
+    assert_eq!(code(run_with(&["compress", &out, "--out", &again, "--quality", "print"], "{}")), "not-smaller");
+    assert!(!Path::new(&again).exists());
 }

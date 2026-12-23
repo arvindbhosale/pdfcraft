@@ -13,6 +13,10 @@
 //! pdfcraft-mobile sign   FILE --out FILE [--id FILE]   (request on standard input, signing.rs)
 //! pdfcraft-mobile new-id --out FILE                    (the same)
 //! pdfcraft-mobile show-id FILE                         (the same)
+//! pdfcraft-mobile merge  --out FILE PDF...             (request on standard input, tools.rs)
+//! pdfcraft-mobile split  FILE --out PREFIX             (the same)
+//! pdfcraft-mobile pages|protect|unprotect FILE --out FILE          (the same)
+//! pdfcraft-mobile compress FILE --out FILE --quality screen|print  (the same)
 //! ```
 //!
 //! Pages count from 0. The result is one JSON line on standard output. A failure is one JSON
@@ -22,6 +26,7 @@
 
 mod filter;
 mod signing;
+mod tools;
 
 use std::io::Read;
 use std::path::Path;
@@ -34,6 +39,9 @@ use pdfcraft_create::{ImagePage, ImageResolution};
 use pdfcraft_render::{OpenError, PageRenderer, RenderConfig, RenderRequest, RequestKind};
 use serde_json::{Value, json};
 
+/// Largest request read: a drawn signature or a long page order is the only long part, and
+/// either is a few thousand numbers.
+const MAX_REQUEST: u64 = 4 << 20;
 /// Largest picture read: above any phone camera's full-page shot, and about 150 MB as RGB.
 const MAX_PIXELS: u64 = 50_000_000;
 const A4: (f64, f64) = (595.28, 841.89);
@@ -133,6 +141,13 @@ fn read(path: &str) -> Result<Vec<u8>, Failure> {
 
 fn write(path: &str, bytes: &[u8]) -> Result<(), Failure> {
     std::fs::write(path, bytes).map_err(|e| Failure::new("write", e))
+}
+
+/// What a command reads as JSON from standard input: other processes can read a command line,
+/// and a request can hold passwords.
+fn request<T: serde::de::DeserializeOwned>() -> Result<T, Failure> {
+    // The error's own text could quote the request, passwords included.
+    serde_json::from_reader(std::io::stdin().take(MAX_REQUEST)).map_err(|_| Failure::usage("the request on standard input can't be read"))
 }
 
 /// The password travels on standard input: a command line can be read by other processes.
@@ -305,7 +320,15 @@ fn run() -> Result<Value, Failure> {
         Some("sign") => signing::sign_document(args),
         Some("new-id") => signing::new_id(args),
         Some("show-id") => signing::show_id(args),
-        _ => Err(Failure::usage("the commands are info, render, filter, create, sign, new-id and show-id")),
+        Some("merge") => tools::merge(args),
+        Some("split") => tools::split(args),
+        Some("pages") => tools::pages(args),
+        Some("compress") => tools::compress(args),
+        Some("protect") => tools::protect(args),
+        Some("unprotect") => tools::unprotect(args),
+        _ => Err(Failure::usage(
+            "the commands are info, render, filter, create, sign, new-id, show-id, merge, split, pages, compress, protect and unprotect",
+        )),
     }
 }
 

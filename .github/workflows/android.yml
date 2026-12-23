@@ -2,6 +2,9 @@ name: Android
 
 # Builds the Android app (android/) with its Rust PDF core, tests it on an emulator, and keeps
 # the APK as an artifact. Without the signing secrets the release APK is unsigned.
+#
+# To give a version to everyone: Actions, Android, Run workflow on main, tick "Release". The app looks
+# at the latest release for updates.
 on:
   pull_request:
     paths: &paths
@@ -16,6 +19,11 @@ on:
     branches: [main]
     paths: *paths
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release this version to everyone who has the app
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -132,3 +140,36 @@ jobs:
           name: emulator-${{ matrix.api }}
           path: device
           if-no-files-found: ignore
+
+  release:
+    needs: [apk, emulator]
+    # Only when a person asks for it, and only what is on main.
+    if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pdfcraft-android
+          path: release
+      - name: Publish the APK with its description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mv release/*.apk PDF-Craft.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          # Phones refuse an update that isn't signed with the key of the installed app.
+          "$tools/apksigner" verify --print-certs PDF-Craft.apk | tee certs.txt
+          grep -qi 'SHA-1 digest: 6d56212a08b385fed288a534d912cdd5cc73c211' certs.txt
+          about=$("$tools/aapt2" dump badging PDF-Craft.apk | head -1)
+          code=$(sed -E "s/.* versionCode='([0-9]+)'.*/\1/" <<<"$about")
+          name=$(sed -E "s/.* versionName='([^']+)'.*/\1/" <<<"$about")
+          # The names and fields are what the app reads (android/.../update/Updates.kt).
+          jq -n --argjson versionCode "$code" --arg versionName "$name" --argjson size "$(stat -c %s PDF-Craft.apk)" \
+            --arg sha256 "$(sha256sum PDF-Craft.apk | cut -d' ' -f1)" '$ARGS.named' | tee android-update.json
+          gh release create "android-$code" --target "$GITHUB_SHA" --latest --title "PDF Craft for Android $name" \
+            --notes "Install PDF-Craft.apk on an Android phone (Android 8 or later). Phones that already have the app are offered this version by themselves." \
+            PDF-Craft.apk android-update.json

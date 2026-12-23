@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Only for the Google Drive backup. The camera needs no permission: Google's scanner, or the
-         phone's camera app, takes the pictures. -->
+    <!-- For the Google Drive backup and updates. The camera needs no permission: Google's scanners,
+         or the phone's camera app, take the pictures. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Updates are downloaded by themselves only when the connection costs nothing. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- To hand a downloaded update to Android, which asks the person before installing it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -40,10 +44,15 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+
+        <!-- Has Play services fetch the QR scanner when the app is installed, not at the first scan. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
