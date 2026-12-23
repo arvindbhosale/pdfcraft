@@ -271,7 +271,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val file = File(opened, "${UUID.randomUUID()}.pdf")
         val input = resolver.openInputStream(uri) ?: throw IOException("the file can't be opened")
         input.use { from -> file.outputStream().use { from.copyTo(it) } }
-        file to Library.cleanName(name.orEmpty())
+        // Not every app gives a name; the end of the address is then the best there is.
+        file to Library.cleanName(name ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty())
     }
 
     /** Change how documents are filed, show it, and let the backup follow. */

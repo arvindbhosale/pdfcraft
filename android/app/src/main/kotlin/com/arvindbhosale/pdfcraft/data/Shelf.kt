@@ -2,10 +2,12 @@ package com.arvindbhosale.pdfcraft.data
 
 enum class SortOrder { Newest, Oldest, Name, Largest }
 
-/** Which part of the library is on screen. */
-data class Shelf(val folder: String? = null, val trash: Boolean = false, val favourites: Boolean = false, val tag: String? = null, val search: String = "") {
+/** Which part of the library is on screen. `everywhere` shows documents in folders beside the others. */
+data class Shelf(
+    val folder: String? = null, val trash: Boolean = false, val favourites: Boolean = false, val tag: String? = null, val search: String = "", val everywhere: Boolean = false,
+) {
     /** Folders are shown, and documents in them are not. */
-    val isTop get() = folder == null && !trash && !favourites && tag == null && search.isBlank()
+    val isTop get() = !everywhere && folder == null && !trash && !favourites && tag == null && search.isBlank()
 
     /** Search, favourites and tags look into every folder, unless one is open. */
     fun pick(documents: List<Document>, order: SortOrder): List<Document> {
