@@ -21,9 +21,10 @@ android {
         applicationId = "com.arvindbhosale.pdfcraft"
         minSdk = 26
         targetSdk = 36
-        versionName = craftVersion
         // Every build must be installable over the last one; CI passes its run number.
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
+        // The number tells two releases of the same PdfCraft version apart.
+        versionName = "$craftVersion.$versionCode"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -123,6 +124,9 @@ dependencies {
     // Camera scanning with edge detection, and the Google account and Drive consent.
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
+    // Reading QR codes with the camera, and making them or finding them in a picture.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("com.google.zxing:core:3.6.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.arvindbhosale.pdfcraft.core.CompressQuality
 import com.arvindbhosale.pdfcraft.core.CoreException
 import com.arvindbhosale.pdfcraft.core.DigitalSignature
 import com.arvindbhosale.pdfcraft.core.ImageFormat
@@ -166,6 +167,68 @@ class ScanFlowTest {
         rule.onNodeWithContentDescription("Google backup").performClick()
         rule.onNodeWithText("Sign in with Google").assertExists()
         screenshot("7-backup")
+    }
+
+    /** Import, file and rearrange documents, with the tools working on the installed core. */
+    @Test
+    fun importedDocumentsAreFiledAndPutThroughTheTools() {
+        val model = ViewModelProvider(rule.activity)[AppModel::class.java]
+        val core = PdfCore(File(context.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
+        val pdfs = listOf("Timetable" to 3, "Syllabus" to 2).map { (name, pages) ->
+            File(folder, "$name.pdf").also { runBlocking { core.createPdf(List(pages) { photo("page.jpg", 900, 1200) }, it, PaperSize.A4) } }
+        }
+        fun named(name: String) = model.documents.orEmpty().firstOrNull { it.name == name }
+        fun await(name: String) = rule.waitUntil(WAIT) { named(name) != null && !model.busy }
+        rule.runOnUiThread { model.importFiles(pdfs.map(Uri::fromFile)) }
+        await("Timetable")
+
+        rule.onNodeWithContentDescription("More for Timetable").performClick()
+        rule.onNodeWithText("Move to folder").performClick()
+        rule.onNodeWithText("New folder").performTextReplacement("College")
+        rule.onNodeWithContentDescription("Add").performClick()
+        rule.waitUntil(WAIT) { named("Timetable")?.folder == "College" }
+        rule.onNodeWithText("College").performClick()
+        rule.waitUntilExactlyOneExists(hasText("Timetable"), WAIT)
+        rule.onNodeWithText("Syllabus").assertDoesNotExist()
+        screenshot("8-folder")
+        rule.onNodeWithContentDescription("Back").performClick()
+        Thread.sleep(2_000)
+        screenshot("9-library")
+
+        rule.onNodeWithText("Tools").performClick()
+        screenshot("10-tools")
+        rule.onNodeWithText("Arrange pages").performClick()
+        rule.onNodeWithText("Timetable").performClick()
+        rule.waitUntilExactlyOneExists(hasContentDescription("Page 3"), WAIT)
+        rule.onNodeWithContentDescription("Page 1").performClick()
+        rule.onNodeWithContentDescription("Remove page").performClick()
+        rule.onNodeWithContentDescription("Page 2").performClick()
+        rule.onNodeWithContentDescription("Turn page").performClick()
+        Thread.sleep(2_000)
+        screenshot("11-pages")
+        rule.onNodeWithText("Save").performClick()
+        await("Timetable (arranged)")
+        assertEquals(2 to "College", named("Timetable (arranged)")!!.let { it.pages to it.folder })
+
+        rule.runOnUiThread { model.merge(listOf(named("Timetable")!!, named("Syllabus")!!), "Merged") }
+        await("Merged")
+        assertEquals(5, named("Merged")!!.pages)
+        rule.runOnUiThread { model.protect((model.screen as Screen.Viewer).document, "secret") }
+        await("Merged (locked)")
+        rule.waitUntil(WAIT) { (model.screen as? Screen.Viewer)?.document?.info?.encrypted == true }
+        rule.runOnUiThread { model.compress((model.screen as Screen.Viewer).document, CompressQuality.Smallest) }
+        rule.waitUntil(WAIT) { model.message != null && !model.busy }
+        screenshot("12-smaller")
+        rule.onNodeWithText("OK").performClick()
+
+        val ids = model.documents.orEmpty().map { it.id }
+        rule.runOnUiThread {
+            model.goHome()
+            model.trash(ids)
+        }
+        rule.waitUntil(WAIT) { model.documents.orEmpty().all { it.trashedAt != null } }
+        rule.runOnUiThread { model.delete(ids) }
+        rule.waitUntil(WAIT) { model.documents.orEmpty().isEmpty() }
     }
 
     private companion object {

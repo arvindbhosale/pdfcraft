@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.LibraryAdd
-import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arvindbhosale.pdfcraft.R
+import com.arvindbhosale.pdfcraft.Tool
 import com.arvindbhosale.pdfcraft.core.DigitalSignature
 import com.arvindbhosale.pdfcraft.core.PageSize
 import kotlinx.coroutines.delay
@@ -73,6 +73,7 @@ class ViewerActions(
     val addToLibrary: (() -> Unit)?,
     /** Sign, starting from this page. */
     val sign: (Int) -> Unit,
+    val tool: (Tool) -> Unit,
     val submitPassword: (String) -> Unit,
     /** A page drawn this many pixels wide, or null when it can't be. */
     val page: suspend (Int, Int) -> ImageBitmap?,
@@ -87,7 +88,7 @@ private const val MAX_WIDTH = 2400
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ViewerScreen(
-    name: String, pages: List<PageSize>?, mayCopy: Boolean, signatures: List<DigitalSignature>, asksPassword: Boolean, passwordWrong: Boolean, actions: ViewerActions,
+    name: String, pages: List<PageSize>?, mayCopy: Boolean, encrypted: Boolean, signatures: List<DigitalSignature>, asksPassword: Boolean, passwordWrong: Boolean, actions: ViewerActions,
 ) {
     val list = rememberLazyListState()
     val current by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.maxByOrNull { visible(it.offset, it.size, list.layoutInfo.viewportEndOffset) }?.index ?: 0 } }
@@ -100,8 +101,11 @@ fun ViewerScreen(
                 actions = {
                     actions.addToLibrary?.let { IconAction(Icons.Default.LibraryAdd, stringResource(R.string.add_to_library), onClick = it) }
                     IconAction(Icons.Default.Draw, stringResource(R.string.sign), enabled = pages != null) { actions.sign(current) }
-                    IconAction(Icons.Default.SaveAlt, stringResource(R.string.save_copy), onClick = actions.saveCopy)
                     IconAction(Icons.Default.Share, stringResource(R.string.share)) { sharing = true }
+                    MoreMenu(stringResource(R.string.more)) {
+                        val tools = if (pages == null) emptyList() else Tool.entries.filter { it != Tool.Merge && (it != Tool.Unprotect || encrypted) }
+                        listOf(MenuItem(stringResource(R.string.save_copy), actions.saveCopy)) + tools.map { tool -> MenuItem(stringResource(tool.title)) { actions.tool(tool) } }
+                    }
                 },
             )
         },

@@ -3,6 +3,7 @@ package com.arvindbhosale.pdfcraft.core
 import com.arvindbhosale.pdfcraft.data.Certificate
 import com.arvindbhosale.pdfcraft.data.Drawing
 import com.arvindbhosale.pdfcraft.data.Place
+import com.arvindbhosale.pdfcraft.data.PlacedPage
 import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
@@ -56,6 +57,9 @@ enum class ScanFilter(val argument: String) {
 }
 
 enum class PaperSize(val argument: String) { A4("a4"), Letter("letter"), Fit("fit") }
+
+/** How far pictures may be reduced; `argument` is the core's name for it. */
+enum class CompressQuality(val argument: String) { Smallest("screen"), Sharp("print") }
 
 /**
  * Runs PdfCraft's PDF core, a program inside the APK, once per request. A PDF that crashes it or
@@ -134,6 +138,38 @@ class PdfCore(private val program: File) {
     /** Whose certificate `file` holds. Fails when `password` doesn't open it. */
     suspend fun readCertificate(file: File, password: String): Certificate =
         certificate(request(listOf("show-id", file.path), JSONObject().put("idPassword", password)))
+
+    /** The files' pages in one new document; `names` become its bookmarks. */
+    suspend fun merge(pdfs: List<File>, names: List<String>, out: File) {
+        request(listOf("merge", "--out", out.path) + pdfs.map { it.path }, JSONObject().put("names", JSONArray(names)))
+    }
+
+    /** A new document in `folder` for each part. */
+    suspend fun split(pdf: File, parts: List<IntRange>, folder: File, password: String?): List<File> = files(
+        request(
+            listOf("split", pdf.path, "--out", File(folder, "part-").path),
+            JSONObject().put("parts", JSONArray(parts.map { JSONArray(listOf(it.first, it.last)) })).putOpt("password", password),
+        ),
+    )
+
+    /** A copy with these pages, in this order. It keeps the document's password. */
+    suspend fun arrange(pdf: File, pages: List<PlacedPage>, out: File, password: String?) {
+        val order = JSONArray(pages.map { JSONArray(listOf(it.page, it.quarterTurns)) })
+        request(listOf("pages", pdf.path, "--out", out.path), JSONObject().put("pages", order).putOpt("password", password))
+    }
+
+    /** A smaller copy; fails with `not-smaller` when there is nothing to gain. It keeps the document's password. */
+    suspend fun compress(pdf: File, quality: CompressQuality, out: File, password: String?) {
+        request(listOf("compress", pdf.path, "--out", out.path, "--quality", quality.argument), JSONObject().putOpt("password", password))
+    }
+
+    suspend fun protect(pdf: File, newPassword: String, out: File, password: String?) {
+        request(listOf("protect", pdf.path, "--out", out.path), JSONObject().put("newPassword", newPassword).putOpt("password", password))
+    }
+
+    suspend fun unprotect(pdf: File, out: File, password: String?) {
+        request(listOf("unprotect", pdf.path, "--out", out.path), JSONObject().putOpt("password", password))
+    }
 
     private fun certificate(result: JSONObject) = Certificate(result.getString("name"), result.getLong("expires"))
 

@@ -4,7 +4,6 @@
 
     <!-- Actions -->
     <string name="scan">Scan</string>
-    <string name="open_pdf">Open a PDF</string>
     <string name="google_backup">Google backup</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
@@ -20,15 +19,164 @@
 
     <!-- Library -->
     <string name="library_empty_title">No documents yet</string>
-    <string name="library_empty_text">Scan a page with the camera, or open a PDF from this phone.</string>
+    <string name="library_empty_text">Scan a page with the camera, or import PDFs and pictures from this phone.</string>
     <plurals name="page_count">
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
     </plurals>
     <string name="protected_document">Password protected</string>
     <string name="delete_title">Delete “%1$s”?</string>
-    <string name="delete_text">It is removed from this phone. A copy already in your Google Drive backup stays there.</string>
+    <string name="delete_text">This can’t be undone on this phone. Copies already in your Google Drive backup folder stay there, but the app won’t restore them.</string>
+    <plurals name="delete_many_title">
+        <item quantity="one">Delete %1$d document?</item>
+        <item quantity="other">Delete %1$d documents?</item>
+    </plurals>
+    <plurals name="document_count">
+        <item quantity="one">%1$d document</item>
+        <item quantity="other">%1$d documents</item>
+    </plurals>
     <string name="name">Name</string>
+    <string name="library">Library</string>
+    <string name="tools">Tools</string>
+    <string name="more">More</string>
+    <string name="add">Add</string>
+    <string name="move">Move</string>
+    <string name="remove">Remove</string>
+    <string name="close">Close</string>
+    <string name="undo">Undo</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Name or tag</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="import_files">Import files</string>
+    <string name="import_failed">%1$s of %2$s files couldn’t be imported. They may be damaged, or not PDFs.</string>
+    <string name="select">Select documents</string>
+    <string name="select_all">Select all</string>
+    <string name="stop_selecting">Stop selecting</string>
+    <string name="sort_and_view">Sort and view</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name">By name</string>
+    <string name="sort_largest">Largest first</string>
+    <string name="view">Show as</string>
+    <string name="view_list">List</string>
+    <string name="view_grid">Grid</string>
+    <string name="backed_up">Backed up</string>
+
+    <!-- Folders, tags and favourites -->
+    <string name="folders">Folders</string>
+    <string name="new_folder">New folder</string>
+    <string name="no_folder">No folder</string>
+    <string name="move_to_folder">Move to folder</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="folder_empty_text">Scans and files you add while it is open go into it.</string>
+    <string name="remove_folder">Remove folder</string>
+    <string name="remove_folder_title">Remove the folder “%1$s”?</string>
+    <string name="remove_folder_text">Its documents stay in the library.</string>
+    <string name="favourite">Favourite</string>
+    <string name="favourites">Favourites</string>
+    <string name="add_favourite">Add to favourites</string>
+    <string name="remove_favourite">Remove from favourites</string>
+    <string name="tags">Tags</string>
+    <string name="new_tag">New tag</string>
+    <string name="manage_tags">Manage tags</string>
+    <string name="no_tags">No tags yet. Add them from a document’s menu.</string>
+    <string name="too_many_tags">A document can have at most %1$d tags.</string>
+    <string name="remove_tag_title">Remove the tag “%1$s”?</string>
+    <string name="remove_tag_text">It is taken off every document. The documents stay.</string>
+    <string name="rename_what">Rename %1$s</string>
+    <string name="remove_what">Remove %1$s</string>
+    <string name="earlier_what">Put %1$s earlier</string>
+
+    <!-- Trash -->
+    <string name="trash">Trash</string>
+    <string name="trash_text">Documents here are deleted for good after %1$d days.</string>
+    <string name="trash_empty">The trash is empty</string>
+    <string name="empty_trash">Empty trash</string>
+    <string name="moved_to_trash">Moved to trash: %1$d</string>
+    <string name="put_back">Put back</string>
+    <string name="delete_forever">Delete for good</string>
+
+    <!-- Tools -->
+    <string name="pdf_tools">PDF tools</string>
+    <string name="tool_merge">Merge documents</string>
+    <string name="tool_merge_text">Join several documents into one, in the order you choose.</string>
+    <string name="tool_split">Split document</string>
+    <string name="tool_split_text">Make separate documents from its pages.</string>
+    <string name="tool_pages">Arrange pages</string>
+    <string name="tool_pages_text">Reorder, turn or remove pages.</string>
+    <string name="tool_compress">Make smaller</string>
+    <string name="tool_compress_text">Reduce the file size, for email or uploads.</string>
+    <string name="tool_protect">Add password</string>
+    <string name="tool_protect_text">Make a copy that opens only with a password.</string>
+    <string name="tool_unprotect">Remove password</string>
+    <string name="tool_unprotect_text">Make a copy that opens without its password. You need to know the password.</string>
+    <string name="choose_document">Choose a document</string>
+    <string name="choose_documents">Choose documents</string>
+    <string name="none_protected">No document in the library has a password.</string>
+    <string name="original_stays">The result is a new document. The original stays as it is.</string>
+    <string name="merge">Merge</string>
+    <string name="merged_name">%1$s (merged)</string>
+    <string name="split_every">Into equal parts</string>
+    <string name="split_ranges">By page numbers</string>
+    <string name="pages_each">Pages in each</string>
+    <string name="pages_label">Pages</string>
+    <string name="split_ranges_hint">For example 1-3, 5, 8-. Each becomes a document. This one has %1$d pages.</string>
+    <plurals name="split_makes">
+        <item quantity="one">Makes %1$d document</item>
+        <item quantity="other">Makes %1$d documents</item>
+    </plurals>
+    <string name="split_unprotected">The new documents won’t have a password.</string>
+    <string name="split_name">%1$s, page %2$s</string>
+    <string name="split_done">New documents: %1$s</string>
+    <string name="pages_hint">Tap pages to choose them, then use the buttons below.</string>
+    <string name="pages_name">%1$s (arranged)</string>
+    <string name="page_was">%1$s (was %2$d)</string>
+    <string name="move_earlier">Move earlier</string>
+    <string name="move_later">Move later</string>
+    <string name="move_to">Move to position</string>
+    <string name="position">Position, 1 to %1$d</string>
+    <string name="compress_smallest">Smallest</string>
+    <string name="compress_smallest_text">Good on a screen; pictures lose detail</string>
+    <string name="compress_sharp">Sharper</string>
+    <string name="compress_sharp_text">Good for printing; a larger file</string>
+    <string name="compressed_name">%1$s (smaller)</string>
+    <string name="compressed">Reduced from %1$s to %2$s. This is a new document; the original stays as it is.</string>
+    <string name="new_password">New password</string>
+    <string name="protect_note">The result is a new document. The original stays in the library without this password, so delete it if nobody should read it. A forgotten password can’t be recovered.</string>
+    <string name="protected_name">%1$s (locked)</string>
+    <string name="unprotect_note">The result is a new document that anyone can open. The original stays as it is.</string>
+    <string name="unprotected_name">%1$s (unlocked)</string>
+    <string name="not_protected">This document has no password.</string>
+
+    <!-- QR codes -->
+    <string name="qr_code">QR code</string>
+    <string name="qr_scan">Scan a QR code</string>
+    <string name="qr_scan_text">Read a code with the camera.</string>
+    <string name="qr_picture">Read a QR code from a picture</string>
+    <string name="qr_picture_text">For a code you were sent, or a screenshot.</string>
+    <string name="qr_create">Create a QR code</string>
+    <string name="qr_create_text">Turn a link or text into a picture to share.</string>
+    <string name="qr_text">Link or text</string>
+    <string name="qr_too_long">That is more than a QR code can hold.</string>
+    <string name="qr_not_found">No QR code was found.</string>
+    <string name="qr_scanner_unavailable">Google’s code scanner can’t start. It may still be downloading: check the internet connection and try again in a minute. You can also take a photo of the code and read it from the picture.</string>
+    <string name="copy">Copy</string>
+    <string name="open_link">Open link</string>
+    <string name="no_browser">This phone has no app to open that link.</string>
+
+    <!-- Updates -->
+    <string name="about">About and updates</string>
+    <string name="about_text">Version %1$s</string>
+    <string name="check_for_update">Check for updates</string>
+    <string name="update_available">Version %1$s is available (%2$s).</string>
+    <string name="update_downloading">Downloading version %1$s…</string>
+    <string name="update_ready">Version %1$s is ready to install.</string>
+    <string name="update_none">You have the latest version.</string>
+    <string name="update_offline">Can’t look for updates. Check the internet connection.</string>
+    <string name="update_failed">The update didn’t work: %1$s</string>
+    <string name="no_installer">this phone doesn’t let apps be installed</string>
+    <string name="download">Download</string>
+    <string name="install">Install</string>
 
     <!-- Scan -->
     <string name="new_scan">New scan</string>
@@ -123,13 +271,15 @@
     <string name="backup_privacy">PDF Craft can see only the files it puts in Drive itself, not your email or anything else in Drive.</string>
     <string name="signed_in_as">Signed in as %1$s</string>
     <string name="backup_where">Backups go to the “%1$s” folder in Google Drive.</string>
+    <string name="drive_space">%1$s of %2$s used in your Google account.</string>
+    <string name="drive_space_unlimited">%1$s used in your Google account.</string>
     <string name="backup_now">Back up now</string>
-    <string name="backup_automatic">Back up new documents automatically</string>
+    <string name="backup_automatic">Back up automatically</string>
     <string name="backup_automatic_text">Runs while the app is open.</string>
-    <string name="backup_up_to_date">Every document is backed up.</string>
+    <string name="backup_up_to_date">Every document is backed up, with its folder and tags.</string>
     <plurals name="backup_pending">
-        <item quantity="one">%1$d document to back up</item>
-        <item quantity="other">%1$d documents to back up</item>
+        <item quantity="one">%1$d change to back up</item>
+        <item quantity="other">%1$d changes to back up</item>
     </plurals>
     <plurals name="restore_documents">
         <item quantity="one">Restore %1$d document from Drive</item>
@@ -147,6 +297,12 @@
     <string name="error_not_certificate">This file isn’t a certificate with its key. Choose a .p12 or .pfx file.</string>
     <string name="error_certificate_expired">Your certificate isn’t valid today. Create a new one, or check the phone’s date.</string>
     <string name="error_signing_not_allowed">This document’s author doesn’t allow it to be signed.</string>
+    <string name="error_change_not_allowed">This document’s author doesn’t allow it to be changed this way.</string>
+    <string name="error_signed">This document is digitally signed. Changing it would break the signature.</string>
+    <string name="error_not_smaller">This document can’t be made any smaller this way.</string>
+    <string name="error_merge_protected">“%1$s” has a password. Remove it first, then merge.</string>
+    <string name="error_merge_not_allowed">The author of “%1$s” doesn’t allow its pages to be copied.</string>
+    <string name="error_merge_unreadable">“%1$s” can’t be read.</string>
     <string name="error_generic">That didn’t work: %1$s</string>
     <string name="error_offline">Google Drive can’t be reached. Check the internet connection.</string>
     <string name="error_not_registered">Google doesn’t recognise this copy of the app. Its developer has to register the app’s package name and signing key in Google Cloud first.</string>

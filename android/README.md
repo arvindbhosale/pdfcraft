@@ -1,9 +1,11 @@
 # PDF Craft for Android
 
 A native app (Kotlin, Jetpack Compose) over PdfCraft's Rust PDF code: scan pages with the camera, clean them up,
-save them as a PDF, open PDFs, sign them, share as PDF, JPEG or PNG, and back up to Google Drive.
+save them as a PDF, import PDFs and pictures, file them in folders with tags, sign them, share as PDF, JPEG or PNG, and
+back up to Google Drive. PDF tools merge, split, arrange pages, compress, and add or remove a password. QR codes can be
+read and made.
 
-It is not the desktop interface: that is built for a mouse and keyboard. The desktop editing tools are not in the app.
+It is not the desktop interface: that is built for a mouse and keyboard. Editing the text and pictures inside a PDF is not in the app.
 
 ## How it fits together
 
@@ -16,8 +18,16 @@ It is not the desktop interface: that is built for a mouse and keyboard. The des
   digital one is made with a certificate the person creates in the app or brings as a .p12 file. The certificate file
   stays in the app's private storage, locked with its password, which is asked for each time and never stored. A
   signed copy is a new document. Certificates on USB tokens or smart cards don't work.
+- The PDF tools are the desktop engine's too (`apps/pdfcraft-mobile/src/tools.rs`). Each makes a new document and leaves
+  the original alone.
+- `data/Library.kt` keeps each PDF beside a small JSON record with its name, folder, tags and favourite mark. The trash
+  is emptied after 30 days.
+- QR codes are read by Google's code scanner, and made or found in a picture with ZXing (Apache-2.0).
+- `update/` looks at this repository's latest release when the app starts; see Releasing.
 - `backup/` signs in with Google and copies documents to a "PDF Craft backup" folder in the person's Drive. It asks
-  for the `drive.file` permission only, so it can see only the files it made. Nothing is ever deleted from Drive.
+  for the `drive.file` permission only, so it can see only the files it made. Nothing is ever deleted from Drive:
+  a document deleted for good in the app is only marked there, so that no phone restores it. Folders, tags and favourites
+  travel as properties of the files.
 
 ## Building
 
@@ -36,6 +46,19 @@ cd android && ./gradlew assembleRelease
 A release APK is signed when `PDFCRAFT_KEYSTORE` (a file, key alias `pdfcraft`) and `PDFCRAFT_KEYSTORE_PASSWORD` are
 set; in GitHub Actions they come from the secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Keep the key:
 Android installs an update only when it is signed with the same one, and Google sign-in is tied to it.
+
+## Releasing
+
+In GitHub: Actions, Android, Run workflow, branch `main`, tick "Release". When the build and the device tests pass, the
+signed APK becomes the release `android-<build number>`, with `android-update.json` describing it.
+
+The app looks for a newer release each time it starts. On a connection that costs nothing it downloads the APK by itself;
+on mobile data it offers to. It keeps the APK only if its size and SHA-256 match the description, then shows an Install
+button. Android asks the person to confirm, and the first time to allow PDF Craft to install apps; an app from outside a
+store can't skip that. Builds from before this feature have to be updated by hand once.
+
+The app reads whatever GitHub calls the latest release, so a desktop release published here later would hide the Android
+one until the next Android release.
 
 ## Google sign-in
 

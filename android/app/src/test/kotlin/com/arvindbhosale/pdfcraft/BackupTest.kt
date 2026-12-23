@@ -1,6 +1,7 @@
 package com.arvindbhosale.pdfcraft
 
 import com.arvindbhosale.pdfcraft.backup.BackupPlan
+import com.arvindbhosale.pdfcraft.backup.DriveAccount
 import com.arvindbhosale.pdfcraft.backup.DriveClient
 import com.arvindbhosale.pdfcraft.backup.DriveException
 import com.arvindbhosale.pdfcraft.data.Document
@@ -68,6 +69,9 @@ class BackupTest {
                 val target = if (method == "PATCH") id.also { merge(it, body) } else create(body)
                 MockResponse().setHeader("Location", "http://127.0.0.1:${server.port}/session?$target")
             }
+            path.endsWith("/about") -> reply(
+                JSONObject().put("user", JSONObject().put("emailAddress", "someone@example.com")).put("storageQuota", JSONObject().put("limit", "15000").put("usage", "1200")),
+            )
             method == "POST" -> reply(JSONObject().put("id", create(body)))
             method == "PATCH" -> reply(JSONObject().put("id", id.also { merge(it, body) }))
             "alt=media" in query -> MockResponse().setBody(Buffer().write(files.getValue(id).bytes))
@@ -87,18 +91,32 @@ class BackupTest {
 
     private fun create(body: ByteArray): String = "file${files.size}".also { files[it] = Stored(JSONObject(String(body))) }
 
-    private fun merge(id: String, body: ByteArray) = JSONObject(String(body)).let { change -> change.keys().forEach { files.getValue(id).metadata.put(it, change.get(it)) } }
+    /** As Drive does: a property sent is set, one sent as null goes, and the others stay. */
+    private fun merge(id: String, body: ByteArray) {
+        val (metadata, change) = files.getValue(id).metadata to JSONObject(String(body))
+        for (key in change.keys()) {
+            if (key != "appProperties") {
+                metadata.put(key, change.get(key))
+                continue
+            }
+            val (kept, properties) = metadata.getJSONObject(key) to change.getJSONObject(key)
+            for (name in properties.keys()) if (properties.isNull(name)) kept.remove(name) else kept.put(name, properties.getString(name))
+        }
+    }
 
     private fun md5(bytes: ByteArray) = Library.md5(temporary.newFile().apply { writeBytes(bytes) })
 
     private fun document(name: String, content: String): Document = library.add(temporary.newFile().apply { writeText(content) }, name, 3)
 
-    private fun plan(from: Library = library) = BackupPlan.between(from.list(), drive.documents())
+    private fun plan(from: Library = library) = BackupPlan.between(from.list(), drive.documents(), from.deleted())
 
     @Test
     fun `documents reach Drive once and come back whole on another phone`() {
         val one = document("Résumé & notes", "first")
         val two = document("Bill", "second")
+        library.move(listOf(one.id), "घर के कागज़")
+        library.changeTags(listOf(one.id), add = listOf("tax", "2026"), remove = emptyList())
+        library.setFavourite(listOf(one.id), true)
         val folder = drive.folder()
         plan().upload.forEach { drive.upload(it, folder) }
         assertEquals("the folder is found again, not made twice", folder, drive.folder())
@@ -109,31 +127,54 @@ class BackupTest {
         for (remote in restore) {
             val file = temporary.newFile()
             drive.download(remote, file)
-            otherPhone.add(file, remote.name, remote.pages, remote.documentId, remote.addedAt)
+            otherPhone.add(file, remote.name, remote.pages, remote.documentId, remote.addedAt, remote.folder, remote.tags, remote.favourite)
         }
-        val shown = { d: Document -> listOf(d.id, d.name, d.addedAt, d.md5, d.pages) }
-        assertEquals(setOf(shown(one), shown(two)), otherPhone.list().map(shown).toSet())
+        val shown = { d: Document -> listOf(d.id, d.name, d.addedAt, d.md5, d.pages, d.folder, d.tags, d.favourite) }
+        assertEquals(library.list().map(shown).toSet(), otherPhone.list().map(shown).toSet())
+        assertEquals(listOf("घर के कागज़"), otherPhone.folders())
+        assertEquals("nothing is left to do on either phone", 0, plan(otherPhone).pending)
+        assertEquals(setOf(one.id, two.id), plan().safe)
         assertArrayEquals(one.file.readBytes(), otherPhone.find(one.id)!!.file.readBytes())
     }
 
     @Test
-    fun `a renamed document is renamed in Drive and a deleted one stays there`() {
-        val kept = document("Old name", "a")
-        val deleted = document("Gone", "b")
+    fun `renaming and filing reach Drive, and what was taken off is taken off there`() {
+        val document = document("Old name", "a")
+        library.changeTags(listOf(document.id), add = listOf("one", "two"), remove = emptyList())
+        library.move(listOf(document.id), "Bills")
         val folder = drive.folder()
         plan().upload.forEach { drive.upload(it, folder) }
 
-        library.rename(kept.id, "New name")
-        library.delete(deleted.id)
-        val plan = plan()
-        assertEquals(listOf(kept.id), plan.rename.map { it.first.id })
-        assertTrue(plan.upload.isEmpty())
-        plan.rename.forEach { (document, copy) -> drive.rename(copy.fileId, document.name) }
-
-        val after = plan()
-        assertEquals(0, after.pending)
-        assertEquals(listOf(deleted.id), after.restore.map { it.documentId })
+        library.rename(document.id, "New name")
+        library.changeTags(listOf(document.id), add = emptyList(), remove = listOf("one"))
+        library.move(listOf(document.id), null)
+        plan().describe.single().let { (changed, copy) -> drive.update(copy.fileId, changed) }
+        val copy = drive.documents().single()
+        assertEquals(listOf("New name", null, listOf("two")), listOf(copy.name, copy.folder, copy.tags))
+        assertEquals(0, plan().pending)
     }
+
+    @Test
+    fun `a deleted document stays in Drive but no phone restores it, and the trash is left out`() {
+        val (deleted, trashed) = document("Gone", "b") to document("In the trash", "c")
+        val folder = drive.folder()
+        plan().upload.forEach { drive.upload(it, folder) }
+        library.trash(listOf(deleted.id, trashed.id))
+        assertEquals("the trash is neither changed nor restored", 0, plan().run { pending + restore.size })
+
+        library.delete(listOf(deleted.id))
+        val plan = plan()
+        assertTrue(plan.restore.isEmpty())
+        plan.markDeleted.single().let { drive.markDeleted(it.fileId) }
+        assertEquals(0, plan().pending)
+        assertEquals(2, drive.documents().size)
+        assertEquals(listOf(trashed.id), plan(Library(temporary.newFolder("new"))).restore.map { it.documentId })
+        library.trash(listOf(document("New", "d").id))
+        assertTrue("what is in the trash isn't uploaded", plan().upload.isEmpty())
+    }
+
+    @Test
+    fun `the account shows whose Drive it is and how full`() = assertEquals(DriveAccount("someone@example.com", 1200, 15000), drive.account())
 
     @Test
     fun `a damaged upload is reported and sent again next time`() {
