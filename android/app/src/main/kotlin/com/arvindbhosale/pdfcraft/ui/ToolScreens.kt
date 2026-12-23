@@ -122,9 +122,9 @@ fun ChooseScreen(
     var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var naming by rememberSaveable { mutableStateOf(false) }
     val several = tool == Tool.Merge
-    // Unlocking only makes sense for the locked ones. Folders don't matter here.
+    // Unlocking only makes sense for the locked ones.
     val shown = remember(documents, search) {
-        documents.filter { it.trashedAt == null && (tool != Tool.Unprotect || it.pages == 0) }.map { it.copy(folder = null) }.let { Shelf(search = search).pick(it, SortOrder.Newest) }
+        Shelf(search = search, everywhere = true).pick(documents.filter { tool != Tool.Unprotect || it.pages == 0 }, SortOrder.Newest)
     }
     Scaffold(
         topBar = {

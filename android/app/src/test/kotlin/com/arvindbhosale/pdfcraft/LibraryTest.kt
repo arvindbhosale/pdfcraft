@@ -100,6 +100,7 @@ class LibraryTest {
         fun names(shelf: Shelf) = shelf.pick(library.list(), SortOrder.Name).map { it.name }
         assertEquals(listOf("bill of lading", "Letter"), names(Shelf()))
         assertEquals(listOf("Electricity bill"), names(Shelf(folder = "Bills")))
+        assertEquals(listOf("bill of lading", "Electricity bill", "Letter"), names(Shelf(everywhere = true)))
         assertEquals("search looks into folders and at tags", listOf("bill of lading", "Electricity bill", "Letter"), names(Shelf(search = "BILL ")))
         assertEquals(listOf("Electricity bill"), names(Shelf(search = "bill elec")))
         assertEquals(listOf("bill of lading", "Electricity bill"), names(Shelf(favourites = true)))
