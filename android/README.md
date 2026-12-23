@@ -54,8 +54,8 @@ signed APK becomes the release `android-<build number>`, with `android-update.js
 
 The app looks for a newer release each time it starts. On a connection that costs nothing it downloads the APK by itself;
 on mobile data it offers to. It keeps the APK only if its size and SHA-256 match the description, then shows an Install
-button. Android asks the person to confirm, and the first time to allow PDF Craft to install apps; an app from outside a
-store can't skip that. Builds from before this feature have to be updated by hand once.
+button. Android asks the person to confirm, and the first time to allow PDF Craft to install apps. (Since Android 12 an app that
+installed itself can update without asking, through `PackageInstaller`; this one always asks.) Builds from before this feature have to be updated by hand once.
 
 The app reads whatever GitHub calls the latest release, so a desktop release published here later would hide the Android
 one until the next Android release.
