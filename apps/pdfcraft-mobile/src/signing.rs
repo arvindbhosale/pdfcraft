@@ -9,11 +9,8 @@ use pdfcraft_engine::{DocId, Edit, EditError, NewAnnotation, Session, Shape, Sig
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Args, Failure, read, write};
+use crate::{Args, Failure, read, request, write};
 
-/// Largest request read: the drawing is the only long part, and a long signature is a few
-/// thousand points.
-const MAX_REQUEST: u64 = 4 << 20;
 /// Years a certificate made here lasts.
 const CERTIFICATE_YEARS: u32 = 5;
 /// Ink width as a part of the drawing pad's width, the desktop's Fill & Sign proportion.
@@ -22,8 +19,7 @@ const INK: f64 = 0.01;
 /// `[x, y]` in the drawing pad's widths, y down.
 type Strokes = Vec<Vec<[f64; 2]>>;
 
-/// What `sign` reads as JSON from standard input: other processes can read a command line, and
-/// this holds the passwords.
+/// What `sign` reads as JSON from standard input.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SignRequest {
@@ -41,12 +37,6 @@ struct IdRequest {
     #[serde(default)]
     name: String,
     id_password: String,
-}
-
-fn request<T: serde::de::DeserializeOwned>() -> Result<T, Failure> {
-    use std::io::Read as _;
-    // The error's own text could quote the request, passwords included.
-    serde_json::from_reader(std::io::stdin().take(MAX_REQUEST)).map_err(|_| Failure::usage("the request on standard input can't be read"))
 }
 
 impl From<EditError> for Failure {
