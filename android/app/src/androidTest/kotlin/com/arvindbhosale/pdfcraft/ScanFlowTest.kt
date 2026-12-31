@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -248,8 +250,14 @@ class ScanFlowTest {
         rule.waitUntil(WAIT) { (model.screen as? Screen.Viewer)?.document?.info != null && !model.busy }
         rule.runOnUiThread { model.startTool(Tool.Edit, (model.screen as Screen.Viewer).document, 0) }
         val editing = (model.screen as Screen.UseTool).document.editing
-        fun settle(count: Int) = rule.waitUntil(WAIT) { editing.edits.size == count && editing.applied == editing.edits }
         val page = rule.onNodeWithContentDescription("Page 1")
+        fun settle(count: Int) = try {
+            rule.waitUntil(WAIT) { editing.edits.size == count && editing.applied == editing.edits }
+        } catch (e: ComposeTimeoutException) {
+            // The device is gone by the time anyone reads this.
+            val state = "wanted $count changes; asked for ${editing.edits}, made ${editing.applied.size}, working: ${editing.work?.isActive}, message: ${model.message?.let { context.getString(it.text, *it.details) }}, busy: ${model.busy}"
+            throw AssertionError("$state, page at ${page.fetchSemanticsNode().boundsInRoot}, chosen: ${rule.onAllNodes(isSelected()).fetchSemanticsNodes().map { it.config }}", e)
+        }
         rule.waitUntilExactlyOneExists(hasContentDescription("Page 1"), WAIT)
         rule.waitUntilExactlyOneExists(hasText("There is no text to change", substring = true), WAIT)
 

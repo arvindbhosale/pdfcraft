@@ -279,7 +279,8 @@ private fun EditablePage(
         val home = with(density) { Offset((maxWidth - wide).toPx() / 2, (maxHeight - high).toPx() / 2) }
         val view = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
         val paper = Size(pixels, with(density) { high.toPx() })
-        var zoom by remember(index) { mutableFloatStateOf(1f) }
+        // Together: a page held close in the place of one that isn't would jump aside.
+        var zoom by remember(index, home) { mutableFloatStateOf(1f) }
         var moved by remember(index, home) { mutableStateOf(home) }
         var picture by remember(index) { mutableStateOf<ImageBitmap?>(null) }
         var shown by remember(index) { mutableStateOf<List<PageEdit>?>(null) }
