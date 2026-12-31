@@ -40,7 +40,7 @@ class PageEditTest {
         val kept = PageEdit.Retype(2, 1, "old", "new", null, null).toJson()
         assertFalse(kept.has("size") || kept.has("color"))
         val red = PageEdit.Retype(2, 1, "old", "new", 14f, 0xFFFF0000.toInt()).toJson()
-        assertEquals("[1,0,0]", red.getJSONArray("color").toList().map { (it as Number).toInt() }.toString().replace(" ", ""))
+        assertEquals(listOf(1.0, 0.0, 0.0), red.getJSONArray("color").let { color -> List(color.length()) { color.getDouble(it) } })
     }
 
     @Test
