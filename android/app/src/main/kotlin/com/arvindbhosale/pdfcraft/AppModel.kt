@@ -86,7 +86,10 @@ class Editing {
 
     /** Those made in `result`, which is null while there are none. */
     var applied by mutableStateOf<List<PageEdit>>(emptyList())
-    var result: File? = null
+
+    /** The latest copies, oldest first, each with the changes in it: the next change is added to one, and undo returns to one. */
+    val copies = mutableListOf<Pair<List<PageEdit>, File>>()
+    val result get() = copies.lastOrNull { it.first == applied }?.second
     var work: Job? = null
 }
 
@@ -212,6 +215,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         e is CoreException && e.code == "signed" -> Message(R.string.error_signed)
         e is CoreException && e.code == "no-letter" -> Message(R.string.error_no_letter, e.message.orEmpty())
         e is CoreException && e.code == "marked" -> Message(R.string.error_marked)
+        e is CoreException && e.code == "whole-picture" -> Message(R.string.error_whole_picture)
         e is CoreException && e.code == "not-smaller" -> Message(R.string.error_not_smaller)
         e is CoreException && e.code == "merge-protected" -> Message(R.string.error_merge_protected, e.message.orEmpty())
         e is CoreException && e.code == "merge-not-allowed" -> Message(R.string.error_merge_not_allowed, e.message.orEmpty())
@@ -490,7 +494,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Make the changes from the original each time, so that undoing one is leaving it out. What is
+     * Make the changes: on top of the copy that has the most of them, or of the original. What is
      * asked for meanwhile waits and is then done together.
      */
     private fun applyEdits(document: OpenDocument) {
@@ -499,18 +503,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         editing.work = viewModelScope.launch {
             while (editing.edits != editing.applied) {
                 val edits = editing.edits
-                val old = editing.result
                 try {
-                    val made = if (edits.isEmpty()) null else File(document.cache, "edited-${UUID.randomUUID()}.pdf")
-                    if (made != null) {
+                    if (edits.isNotEmpty() && editing.copies.none { it.first == edits }) {
+                        val base = editing.copies.filter { (made, _) -> made.size < edits.size && edits.subList(0, made.size) == made }.maxByOrNull { it.first.size }
+                        val copy = File(document.cache, "edited-${UUID.randomUUID()}.pdf")
                         withContext(Dispatchers.IO) { document.cache.mkdirs() }
-                        core.edit(document.file, edits, made, document.password)
+                        core.edit(base?.second ?: document.file, edits.drop(base?.first?.size ?: 0), copy, document.password)
+                        editing.copies += edits to copy
                     }
-                    editing.result = made
                     editing.applied = edits
+                    val old = editing.copies.dropLast(KEPT_COPIES).filter { it.first != edits }
+                    editing.copies -= old.toSet()
                     withContext(Dispatchers.IO) {
-                        old?.delete()
-                        old?.let { drawnFrom(document, it).deleteRecursively() }
+                        for ((_, file) in old) {
+                            file.delete()
+                            drawnFrom(document, file).deleteRecursively()
+                        }
                     }
                 } catch (e: IOException) {
                     // Back to what is known to work.
@@ -552,7 +560,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val wanted = editing.edits
         editing.work?.join()
         // One that failed was reported and taken back; the person decides what to do without it.
-        val edited = editing.result.takeIf { editing.applied == wanted } ?: return@task
+        val edited = editing.result.takeIf { editing.edits == wanted && editing.applied == wanted } ?: return@task
         val name = context.getString(R.string.edited_name, document.name.take(NAME_ROOM))
         make(name, document.library?.folder, keptPassword(document)) { out -> withContext(Dispatchers.IO) { edited.copyTo(out, overwrite = true) } }
     }
@@ -1015,6 +1023,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         /** The other app may still be reading: copies made for sharing are kept for a day. */
         const val SHARED_FOR = 24 * 60 * 60 * 1000L
         const val TRASHED_FOR = Library.TRASH_DAYS * 24 * 60 * 60 * 1000L
+
+        /** Copies of an edited document kept for undo; each can be as large as the document. */
+        const val KEPT_COPIES = 5
 
         /** Leaves room for what a tool adds to a name. */
         const val NAME_ROOM = 90

@@ -678,7 +678,8 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: pdfcraft_co
     for &(pi, page_marks) in &groups {
         let page = pdfcraft_model::pages(doc).swap_remove(pi);
         let rects: Vec<[f64; 4]> = page_marks.iter().flat_map(|m| m.rects.iter().copied()).collect();
-        redact_page_content(doc, &mut applying, pi, &page, &rects).map_err(|e| e.on_page(pi + 1))?;
+        let fill = page_marks.first().and_then(|m| m.fill).filter(|f| page_marks.iter().all(|m| m.fill == Some(*f)));
+        redact_page_content(doc, &mut applying, pi, &page, &rects, fill).map_err(|e| e.on_page(pi + 1))?;
         remove_page_annotations(doc, &mut applying, pi, &page, &rects, page_marks)?;
     }
     if applying.images.refused() > 0 {
@@ -943,6 +944,7 @@ fn redact_page_content(
     pi: usize,
     page: &pdfcraft_model::Page,
     rects: &[[f64; 4]],
+    fill: Option<Rgb>,
 ) -> Result<(), RedactError> {
     let Applying { report, doomed_xobjects, retired_properties, removed_text, removed_cut, removed_room, images, pruned_patterns, .. } = applying;
     // 1. Content.
@@ -952,6 +954,7 @@ fn redact_page_content(
     // What the walk leaves of the page's allowance, the cleanups below spend.
     let (out, mut budget) = {
         let mut scope = Scope::new(rects, Mode::Apply, report, budget, images).with_removed_room(*removed_room);
+        scope.fill = fill;
         let out = process(doc, &mut scope, &data, &resources, pdfcraft_content::Matrix::IDENTITY);
         scope.flush();
         removed_text.append(&mut scope.removed_text);

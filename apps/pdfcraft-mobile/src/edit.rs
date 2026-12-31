@@ -1,8 +1,6 @@
 //! Editing a page: change or remove its text, write new text, draw, highlight and erase.
 //!
-//! The app keeps the list of changes and sends all of them each time, so undoing one is leaving
-//! it out, and what is saved is made from the original in one go. Places on a page are parts of
-//! its width and height as it is shown, from the top left.
+//! Places on a page are parts of its width and height as it is shown, from the top left.
 
 use std::sync::Arc;
 
@@ -81,6 +79,14 @@ impl Source {
         Ok(self.session.get(self.doc).map(|d| d.text_blocks(page)).unwrap_or_default())
     }
 
+    /// How many of the page's pictures reach outside `rect`.
+    fn pictures_beyond(&self, page: usize, [left, top, right, bottom]: [f64; 4], user: &impl Fn([f64; 2]) -> [f64; 2]) -> usize {
+        let ([ax, ay], [bx, by]) = (user([left, top]), user([right, bottom]));
+        let area = [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)];
+        let inside = |r: [f64; 4]| r[0] >= area[0] && r[1] >= area[1] && r[2] <= area[2] && r[3] <= area[3];
+        self.session.get(self.doc).map_or(0, |d| d.page_images(page).iter().filter(|i| !i.is_form && !inside(i.rect)).count())
+    }
+
     fn change(&mut self, Change { page, what }: Change) -> Result<(), Failure> {
         let info = self.page(page)?;
         let (width, height) = (f64::from(info.width), f64::from(info.height));
@@ -142,12 +148,19 @@ impl Source {
                 if self.session.get(self.doc).is_some_and(|d| d.redaction_marks() > 0) {
                     return Err(Failure::new("marked", "the document has redaction marks that were never applied"));
                 }
+                let before = self.pictures_beyond(page, rect, &user);
                 let corners = [[left, top], [right, top], [left, bottom], [right, bottom]].map(user);
                 let [[ax, ay], [bx, by], [cx, cy], [dx, dy]] = corners;
                 let shape = Shape::Redact { quads: vec![[ax, ay, bx, by, cx, cy, dx, dy]], overlay: String::new(), look: Default::default() };
                 let style = Style { fill: Some(colour(color)?), ..Style::default_for(&shape) };
                 self.apply(Edit::AddAnnotation(NewAnnotation { page, shape, style, contents: String::new(), author: String::new() }))?;
-                self.apply(Edit::ApplyRedactions { pages: Some(vec![page]) })
+                self.apply(Edit::ApplyRedactions { pages: Some(vec![page]) })?;
+                // Where the engine can't clear part of a picture it removes all of it, which is
+                // right for a secret but not for a smudge on a scan.
+                if self.pictures_beyond(page, rect, &user) < before {
+                    return Err(Failure::new("whole-picture", "the picture there can only be removed whole"));
+                }
+                Ok(())
             }
         }
     }

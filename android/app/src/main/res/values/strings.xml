@@ -329,6 +329,7 @@
     <string name="error_signed">This document is digitally signed. Changing it would break the signature.</string>
     <string name="error_no_letter">The app has no font for “%1$s”. For now it writes Latin, Greek and Cyrillic letters.</string>
     <string name="error_marked">This document has areas marked for removal by another app. Remove or apply those marks there first.</string>
+    <string name="error_whole_picture">Part of this picture can’t be erased: it is stored in a way the app can’t change. You can still add text or draw on it.</string>
     <string name="error_not_smaller">This document can’t be made any smaller this way.</string>
     <string name="error_merge_protected">“%1$s” has a password. Remove it first, then merge.</string>
     <string name="error_merge_not_allowed">The author of “%1$s” doesn’t allow its pages to be copied.</string>

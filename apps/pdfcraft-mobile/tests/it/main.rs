@@ -428,6 +428,27 @@ fn what_is_erased_is_gone_from_text_and_from_a_scan() {
     assert_eq!(colour_at(&d, &out, 0.25, 0.25), [0, 0, 255]);
     let after = colour_at(&d, &out, 0.25, 0.7);
     assert!(before.iter().zip(after).all(|(a, b)| a.abs_diff(b) < 12), "the rest of the scan stays: {before:?} {after:?}");
+    // The erased pixels at the area's edge don't show as a dark line.
+    let white = json!([{ "page": 0, "type": "erase", "rect": [0.1003, 0.1003, 0.4007, 0.4007], "color": [1, 1, 1] }]);
+    edit(&scan, &out, white).unwrap();
+    let dark =
+        (0..60).map(|i| colour_at(&d, &out, 0.37 + f64::from(i) / 1000.0, 0.25)).map(|c| c.iter().map(|v| u32::from(*v)).sum::<u32>()).min().unwrap();
+    assert!(dark + 30 > before.iter().map(|v| u32::from(*v)).sum(), "{dark} {before:?}");
+}
+
+#[test]
+fn a_picture_that_can_only_go_whole_is_left_alone() {
+    let d = Dir::new("whole");
+    let (scan, photo, out) = (d.path("scan.pdf"), d.photo("photo.jpg", 600, 800), d.path("out.pdf"));
+    run(&["create", "--out", &scan, "--page", "fit", &photo]).unwrap();
+    // Colours of a kind the engine can't clear pixels in.
+    let mut bytes = std::fs::read(&scan).unwrap();
+    let at = bytes.windows(10).position(|w| w == b"/DeviceRGB").unwrap();
+    bytes[at..at + 10].copy_from_slice(b"/OtherRGBx");
+    std::fs::write(&scan, bytes).unwrap();
+    let erase = |rect: [f64; 4]| edit(&scan, &out, json!([{ "page": 0, "type": "erase", "rect": rect, "color": [1, 1, 1] }]));
+    assert_eq!(erase([0.1, 0.1, 0.4, 0.4]).unwrap_err()["error"], "whole-picture");
+    erase([0.0, 0.0, 1.0, 1.0]).unwrap();
 }
 
 #[test]

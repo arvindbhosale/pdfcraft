@@ -20,8 +20,8 @@ drawing, highlighting and erasing, not moving or replacing pictures.
   digital one is made with a certificate the person creates in the app or brings as a .p12 file. The certificate file
   stays in the app's private storage, locked with its password, which is asked for each time and never stored. A
   signed copy is a new document. Certificates on USB tokens or smart cards don't work.
-- Editing (`apps/pdfcraft-mobile/src/edit.rs`) uses the desktop engine as well. The app keeps a list of changes and has all
-  of them made from the original each time, so undo leaves one out. Erasing is a redaction: what was there leaves the file.
+- Editing (`apps/pdfcraft-mobile/src/edit.rs`) uses the desktop engine as well. The app keeps a list of changes and a few
+  copies along the way; each change is made on top of a copy, and undo returns to one. Erasing is a redaction: what was there leaves the file.
   Only Latin, Greek and Cyrillic letters can be written: the app carries no other fonts.
 - The PDF tools are the desktop engine's too (`apps/pdfcraft-mobile/src/tools.rs`). Each makes a new document and leaves
   the original alone.

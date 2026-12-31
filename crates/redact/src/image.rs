@@ -235,10 +235,44 @@ pub(crate) fn components(doc: &Document, s: &Stream) -> Option<usize> {
 }
 
 /// `Ok(Some(copy))` with the covered pixels cleared, `Ok(None)` when no pixel intersects,
-/// `Err(())` when the image can't be cleared (the caller removes it).
+/// `Err(())` when the image can't be cleared (the caller removes it). Cleared pixels take the colour
+/// `fill` of the box drawn over them where the image can hold it, else zero: whole pixels are
+/// cleared, so those along the box's edge show beside it.
 #[allow(clippy::result_unit_err)]
-pub(crate) fn clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]], budget: &mut ImageBudget) -> Result<Option<Stream>, ()> {
-    decode_and_clear(doc, s, ctm, rects, budget).ok_or(())
+pub(crate) fn clear(
+    doc: &Document,
+    s: &Stream,
+    ctm: &Matrix,
+    rects: &[[f64; 4]],
+    fill: Option<[f64; 3]>,
+    budget: &mut ImageBudget,
+) -> Result<Option<Stream>, ()> {
+    decode_and_clear(doc, s, ctm, rects, fill, budget).ok_or(())
+}
+
+/// The bits of one pixel of colour `fill` in an image of `ncomp` components of `bpc` bits, or
+/// `None` where samples aren't plainly gray or RGB levels (`/Decode`, Indexed, CMYK…).
+fn pixel_bits(doc: &Document, s: &Stream, ncomp: usize, bpc: usize, fill: [f64; 3]) -> Option<Vec<bool>> {
+    if s.dict.contains(b"Decode") || s.dict.contains(b"D") {
+        return None;
+    }
+    let cs = crate::globals::followed(doc, s.dict.get(b"ColorSpace")?);
+    let name = match &*cs {
+        Object::Name(n) => n.as_slice(),
+        Object::Array(a) => a.first()?.as_name()?,
+        _ => return None,
+    };
+    if !matches!(name, b"DeviceGray" | b"G" | b"CalGray" | b"DeviceRGB" | b"RGB" | b"CalRGB" | b"ICCBased") {
+        return None;
+    }
+    let [r, g, b] = fill.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    let levels = match ncomp {
+        1 => vec![0.299 * r + 0.587 * g + 0.114 * b],
+        3 => vec![r, g, b],
+        _ => return None,
+    };
+    let most = f64::from((1u32 << bpc) - 1);
+    Some(levels.into_iter().flat_map(|v| (0..bpc).rev().map(move |bit| (v * most).round() as u32 >> bit & 1 == 1)).collect())
 }
 
 /// What the stream's filter chain says about the codecs this path can clear. `None` when the
@@ -284,7 +318,14 @@ fn int_entry(doc: &Document, dict: &Dict, key: &[u8]) -> Option<i64> {
     crate::globals::followed(doc, dict.get(key)?).as_int()
 }
 
-fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]], budget: &mut ImageBudget) -> Option<Option<Stream>> {
+fn decode_and_clear(
+    doc: &Document,
+    s: &Stream,
+    ctm: &Matrix,
+    rects: &[[f64; 4]],
+    fill: Option<[f64; 3]>,
+    budget: &mut ImageBudget,
+) -> Option<Option<Stream>> {
     // Separate masks can retain the original image data.
     if s.dict.contains(b"SMask") || s.dict.contains(b"Mask") {
         return None;
@@ -353,6 +394,7 @@ fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]]
     } else {
         false
     };
+    let paint = fill.filter(|_| !mask).and_then(|fill| pixel_bits(doc, s, ncomp, bpc, fill));
     let mut cleared = 0usize;
     for j in 0..h {
         // Image space has its origin at the bottom left; row 0 is at the top.
@@ -377,7 +419,7 @@ fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]]
             for bit in start..start + bits_per_pixel {
                 let (byte, shift) = (bit / 8, 7 - bit % 8);
                 let b = data.get_mut(byte)?;
-                if clear_bit {
+                if paint.as_ref().and_then(|p| p.get(bit - start)).copied().unwrap_or(clear_bit) {
                     *b |= 1 << shift;
                 } else {
                     *b &= !(1 << shift);
