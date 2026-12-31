@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 struct Dir(PathBuf);
 
@@ -332,4 +332,111 @@ fn a_large_scan_is_compressed_and_a_small_one_is_left_alone() {
     assert!(made["size"].as_u64().unwrap() < before / 2, "{made} from {before}");
     assert_eq!(code(run_with(&["compress", &out, "--out", &again, "--quality", "print"], "{}")), "not-smaller");
     assert!(!Path::new(&again).exists());
+}
+
+/// A page of text as an office program would write it, shown turned by `rotate`.
+fn letter(d: &Dir, name: &str, rotate: u32) -> String {
+    let content = "BT /F1 18 Tf 50 520 Td (Total due: 1200) Tj ET BT /F1 12 Tf 50 400 Td (Second paragraph) Tj ET";
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_owned(),
+        format!("<</Type/Page/Parent 2 0 R/Rotate {rotate}/MediaBox[0 0 400 600]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>"),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_owned(),
+    ];
+    let (mut pdf, mut table) = ("%PDF-1.7\n".to_owned(), "0000000000 65535 f \n".to_owned());
+    for (i, object) in objects.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", pdf.len());
+        pdf += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+    }
+    let start = pdf.len();
+    pdf += &format!("xref\n0 6\n{table}trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF");
+    let path = d.path(name);
+    std::fs::write(&path, pdf).unwrap();
+    path
+}
+
+fn paragraphs(pdf: &str, request: &str) -> Vec<Value> {
+    run_with(&["text", pdf, "--page", "0"], request).unwrap()["paragraphs"].as_array().unwrap().clone()
+}
+
+fn texts(pdf: &str) -> Vec<String> {
+    paragraphs(pdf, "{}").iter().map(|p| p["text"].as_str().unwrap().to_owned()).collect()
+}
+
+fn edit(pdf: &str, out: &str, changes: Value) -> Result<Value, Value> {
+    run_with(&["edit", pdf, "--out", out], &json!({ "changes": changes }).to_string())
+}
+
+/// The colour at a place on the first page, given in parts of its width and height.
+fn colour_at(d: &Dir, pdf: &str, x: f64, y: f64) -> [u8; 3] {
+    let drawn = run(&["render", pdf, "--out", &d.path("look-"), "--width", "400", "--format", "png"]).unwrap();
+    let picture = image(drawn["files"][0]["path"].as_str().unwrap());
+    let (w, h) = (f64::from(picture.width()), f64::from(picture.height()));
+    let at = ((y * h) as usize * picture.width() as usize + (x * w) as usize) * 3;
+    let data = picture.converted(ChannelLayout::Rgb, craft_image_codecs::SampleType::U8).into_owned().into_data();
+    [data[at], data[at + 1], data[at + 2]]
+}
+
+#[test]
+fn a_page_is_edited_where_it_is_shown_and_the_rest_stays() {
+    let d = Dir::new("edit");
+    for (rotate, name) in [(0, "plain.pdf"), (90, "turned.pdf")] {
+        let (pdf, out) = (letter(&d, name, rotate), d.path("edited.pdf"));
+        let found = paragraphs(&pdf, "{}");
+        let side = |i: usize| found[0]["rect"][i].as_f64().unwrap();
+        assert_eq!(rotate == 0, side(2) - side(0) > side(3) - side(1), "the text's box is where the page shows it");
+        edit(
+            &pdf,
+            &out,
+            json!([
+                { "page": 0, "type": "retype", "block": 0, "was": "Total due: 1200", "text": "Total due: ₹950" },
+                { "page": 0, "type": "write", "at": [0.1, 0.5], "text": "Written later", "size": 14, "color": [0, 0, 1], "bold": true },
+                { "page": 0, "type": "draw", "strokes": [[[0.1, 0.8], [0.5, 0.8]]], "width": 12, "color": [1, 0, 0], "highlight": false },
+                { "page": 0, "type": "draw", "strokes": [[[0.1, 0.9], [0.5, 0.9]]], "width": 12, "color": [1, 1, 0], "highlight": true },
+            ]),
+        )
+        .unwrap();
+        assert_eq!(texts(&out), ["Total due: ₹950", "Second paragraph", "Written later"]);
+        let written = &paragraphs(&out, "{}")[2]["rect"];
+        assert!((written[0].as_f64().unwrap() - 0.1).abs() < 0.02 && (written[1].as_f64().unwrap() - 0.5).abs() < 0.05, "{written}");
+        assert_eq!(colour_at(&d, &out, 0.3, 0.8), [255, 0, 0]);
+        let [r, _, b] = colour_at(&d, &out, 0.3, 0.9);
+        assert!(r > b, "the highlighter colours the page");
+    }
+    // The list the app chose from is out of date: nothing else is changed in its place.
+    let (pdf, out) = (letter(&d, "again.pdf", 0), d.path("none.pdf"));
+    let stale = json!([{ "page": 0, "type": "retype", "block": 1, "was": "Total due: 1200", "text": "x" }]);
+    assert_eq!(edit(&pdf, &out, stale).unwrap_err()["error"], "tool");
+    let unknown = json!([{ "page": 0, "type": "retype", "block": 0, "was": "Total due: 1200", "text": "\u{10FFFD}" }]);
+    assert_eq!(edit(&pdf, &out, unknown).unwrap_err()["error"], "no-letter");
+    assert!(!Path::new(&out).exists());
+}
+
+#[test]
+fn what_is_erased_is_gone_from_text_and_from_a_scan() {
+    let d = Dir::new("erase");
+    let (pdf, out) = (letter(&d, "letter.pdf", 0), d.path("erased.pdf"));
+    edit(&pdf, &out, json!([{ "page": 0, "type": "erase", "rect": [0.1, 0.1, 0.9, 0.2], "color": [1, 1, 1] }])).unwrap();
+    assert_eq!(texts(&out), ["Second paragraph"]);
+
+    let (scan, photo) = (d.path("scan.pdf"), d.photo("photo.jpg", 600, 800));
+    run(&["create", "--out", &scan, "--page", "fit", &photo]).unwrap();
+    assert!(texts(&scan).is_empty());
+    let before = colour_at(&d, &scan, 0.25, 0.25);
+    edit(&scan, &out, json!([{ "page": 0, "type": "erase", "rect": [0.1, 0.1, 0.4, 0.4], "color": [0, 0, 1] }])).unwrap();
+    assert_eq!(colour_at(&d, &out, 0.25, 0.25), [0, 0, 255]);
+    let after = colour_at(&d, &out, 0.25, 0.7);
+    assert!(before.iter().zip(after).all(|(a, b)| a.abs_diff(b) < 12), "the rest of the scan stays: {before:?} {after:?}");
+}
+
+#[test]
+fn an_edited_copy_keeps_its_password() {
+    let d = Dir::new("edit-locked");
+    let (pdf, locked, out) = (letter(&d, "letter.pdf", 0), d.path("locked.pdf"), d.path("out.pdf"));
+    run_with(&["protect", &pdf, "--out", &locked], r#"{"newPassword":"secret"}"#).unwrap();
+    let request = json!({ "password": "secret", "changes": [{ "page": 0, "type": "retype", "block": 1, "was": "Second paragraph", "text": "" }] });
+    run_with(&["edit", &locked, "--out", &out], &request.to_string()).unwrap();
+    assert_eq!(run(&["info", &out]).unwrap_err()["error"], "needs-password");
+    assert_eq!(paragraphs(&out, r#"{"password":"secret"}"#).len(), 1, "a paragraph with no text left is removed");
 }
