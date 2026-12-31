@@ -6755,6 +6755,27 @@ fn an_rgb_jpeg_scan_is_cleared_not_removed() {
     assert!(pixel(4, 4).iter().all(|&sample| sample > 100), "unmarked RGB pixels keep the scan: {:?}", pixel(4, 4));
 }
 
+/// Phones put a colour profile in their photos. One that isn't of the JPEG's components says
+/// nothing sure about its samples, so that image is still removed whole.
+#[test]
+fn a_jpeg_scan_with_a_colour_profile_is_cleared_when_the_profile_fits() {
+    let rgb = vec![200u8; 16 * 16 * 3];
+    let mut jpeg = Vec::new();
+    ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode(&rgb, 16, 16, ::image::ExtendedColorType::Rgb8).unwrap();
+    let img =
+        stream("/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace [/ICCBased 8 0 R] /BitsPerComponent 8 /Filter /DCTDecode", &jpeg);
+    for (n, space, cleared) in [(3, b"RGB ", 1), (3, b"Lab ", 0), (1, b"RGB ", 0), (1, b"GRAY", 0)] {
+        let mut profile = vec![0u8; 128];
+        profile[16..20].copy_from_slice(space);
+        profile[36..40].copy_from_slice(b"acsp");
+        let mut doc =
+            one_page(b"q 300 0 0 300 0 0 cm /Im0 Do Q", "/XObject << /Im0 7 0 R >>", vec![img.clone(), stream(&format!("/N {n}"), &profile)]);
+        mark(&mut doc, 0, &[[125.0, 125.0, 175.0, 175.0]], "");
+        let report = apply(&mut doc, None).unwrap();
+        assert_eq!((report.images_removed, report.images_cleared), (1 - cleared, cleared), "{n} {space:?}: {report:?}");
+    }
+}
+
 /// A 16×16 grey JPEG scan on a 300×300 page, its dictionary's `/Width` and `/Height` as given
 /// (so a reference can stand for either), with `extra` objects after the page's own.
 fn jpeg_page(width: &str, height: &str, extra: Vec<Vec<u8>>) -> Document {
