@@ -44,10 +44,14 @@ import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import com.arvindbhosale.pdfcraft.backup.DriveClient
 import com.arvindbhosale.pdfcraft.backup.GoogleAccount
+import com.arvindbhosale.pdfcraft.core.PdfInfo
 import com.arvindbhosale.pdfcraft.data.Library
 import com.arvindbhosale.pdfcraft.ui.BackupActions
 import com.arvindbhosale.pdfcraft.ui.BackupScreen
 import com.arvindbhosale.pdfcraft.ui.ChooseScreen
+import com.arvindbhosale.pdfcraft.ui.ConfirmDialog
+import com.arvindbhosale.pdfcraft.ui.EditActions
+import com.arvindbhosale.pdfcraft.ui.EditScreen
 import com.arvindbhosale.pdfcraft.ui.HomeActions
 import com.arvindbhosale.pdfcraft.ui.HomeScreen
 import com.arvindbhosale.pdfcraft.ui.HomeState
@@ -353,6 +357,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun UseTool(screen: Screen.UseTool) {
         val document = screen.document
+        val info = document.info
+        if (screen.tool == Tool.Edit && info != null && info.pages.isNotEmpty()) return Edit(screen, info)
         BackHandler { model.leaveTool(screen) }
         ToolScreen(
             screen.tool, document.name, remember(document) { document.file.length() }, document.info, document.asksPassword, document.passwordWrong, model.busy,
@@ -369,6 +375,36 @@ class MainActivity : ComponentActivity() {
                 )
             },
         )
+    }
+
+    @Composable
+    private fun Edit(screen: Screen.UseTool, info: PdfInfo) {
+        val document = screen.document
+        var askDiscard by rememberSaveable { mutableStateOf(false) }
+        val leave = { if (document.editing.edits.isEmpty()) model.leaveTool(screen) else askDiscard = true }
+        BackHandler(onBack = leave)
+        EditScreen(
+            document.name, info.pages, screen.page, document.editing.edits, document.editing.applied, model.busy,
+            remember(screen) {
+                EditActions(
+                    back = leave,
+                    add = { model.addEdit(document, it) },
+                    undo = { model.undoEdit(document) },
+                    save = { model.saveEdits(document) },
+                    page = { page, width -> model.editedPage(document, page, width).toImage() },
+                    paragraphs = { model.paragraphs(document, it) },
+                )
+            },
+        )
+        if (askDiscard) {
+            ConfirmDialog(
+                stringResource(R.string.discard_edits_title), stringResource(R.string.discard_edits_text), stringResource(R.string.discard), onDismiss = { askDiscard = false },
+                onConfirm = {
+                    askDiscard = false
+                    model.leaveTool(screen)
+                },
+            )
+        }
     }
 
     @Composable
@@ -405,7 +441,7 @@ class MainActivity : ComponentActivity() {
                     saveCopy = { copyOut(document.file, document.name) },
                     addToLibrary = if (document.library == null) ({ model.addToLibrary(document) }) else null,
                     sign = { model.startSigning(document, it) },
-                    tool = { model.startTool(it, document) },
+                    tool = { tool, page -> model.startTool(tool, document, page) },
                     submitPassword = { model.submitPassword(document, it) },
                     page = { page, width -> model.page(document, page, width).toImage() },
                 )

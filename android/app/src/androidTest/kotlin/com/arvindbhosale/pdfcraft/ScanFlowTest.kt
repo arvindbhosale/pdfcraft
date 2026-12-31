@@ -5,10 +5,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -16,7 +19,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.arvindbhosale.pdfcraft.core.CompressQuality
@@ -229,6 +236,53 @@ class ScanFlowTest {
         rule.waitUntil(WAIT) { model.documents.orEmpty().all { it.trashedAt != null } }
         rule.runOnUiThread { model.delete(ids) }
         rule.waitUntil(WAIT) { model.documents.orEmpty().isEmpty() }
+    }
+
+    /** Write on a scan, change what was written while zoomed in, erase, undo, and save a copy. */
+    @Test
+    fun aPageIsEditedAndSavedAsACopy() {
+        val model = ViewModelProvider(rule.activity)[AppModel::class.java]
+        val core = PdfCore(File(context.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
+        val scan = File(folder, "Notice.pdf").also { runBlocking { core.createPdf(listOf(photo("notice.jpg", 900, 1200)), it, PaperSize.A4) } }
+        rule.runOnUiThread { model.importFiles(listOf(Uri.fromFile(scan))) }
+        rule.waitUntil(WAIT) { (model.screen as? Screen.Viewer)?.document?.info != null && !model.busy }
+        rule.runOnUiThread { model.startTool(Tool.Edit, (model.screen as Screen.Viewer).document, 0) }
+        val editing = (model.screen as Screen.UseTool).document.editing
+        fun settle(count: Int) = rule.waitUntil(WAIT) { editing.edits.size == count && editing.applied == editing.edits }
+        val page = rule.onNodeWithContentDescription("Page 1")
+        rule.waitUntilExactlyOneExists(hasContentDescription("Page 1"), WAIT)
+        rule.waitUntilExactlyOneExists(hasText("There is no text to change", substring = true), WAIT)
+
+        rule.onNodeWithText("Add text").performClick()
+        page.performTouchInput { click(percentOffset(0.35f, 0.5f)) }
+        rule.onNode(hasSetTextAction() and hasText("Text")).performTextInput("Written here")
+        rule.onNodeWithText("OK").performClick()
+        settle(1)
+        rule.onNodeWithText("Edit text").performClick()
+        rule.waitUntilExactlyOneExists(hasContentDescription("Written here"), WAIT)
+        screenshot("13-edit")
+        page.performTouchInput { pinch(center - Offset(40f, 40f), center - Offset(120f, 120f), center + Offset(40f, 40f), center + Offset(120f, 120f)) }
+        rule.onNodeWithContentDescription("Written here").performClick()
+        rule.onNode(hasSetTextAction() and hasText("Written here")).performTextReplacement("Changed later")
+        rule.onNodeWithText("OK").performClick()
+        settle(2)
+
+        rule.onNodeWithText("Erase").performClick()
+        page.performTouchInput { swipe(percentOffset(0.45f, 0.45f), percentOffset(0.6f, 0.55f)) }
+        settle(3)
+        screenshot("14-erased")
+        rule.onNodeWithContentDescription("Undo").performClick()
+        settle(2)
+        rule.onNodeWithText("Pen").performClick()
+        page.performTouchInput { swipe(percentOffset(0.45f, 0.6f), percentOffset(0.6f, 0.62f)) }
+        settle(3)
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(WAIT) { (model.screen as? Screen.Viewer)?.document?.info != null && !model.busy }
+        val saved = (model.screen as Screen.Viewer).document
+        assertEquals("Notice (edited)", saved.name)
+        assertEquals(listOf("Changed later"), runBlocking { core.paragraphs(saved.file, 0, null) }.map { it.text })
+        Thread.sleep(2_000)
+        screenshot("15-edited")
     }
 
     private companion object {

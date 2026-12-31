@@ -2,10 +2,12 @@
 
 A native app (Kotlin, Jetpack Compose) over PdfCraft's Rust PDF code: scan pages with the camera, clean them up,
 save them as a PDF, import PDFs and pictures, file them in folders with tags, sign them, share as PDF, JPEG or PNG, and
-back up to Google Drive. PDF tools merge, split, arrange pages, compress, and add or remove a password. QR codes can be
+back up to Google Drive. PDF tools edit pages (change or add text, draw, highlight,
+erase), merge, split, arrange pages, compress, and add or remove a password. QR codes can be
 read and made.
 
-It is not the desktop interface: that is built for a mouse and keyboard. Editing the text and pictures inside a PDF is not in the app.
+It is not the desktop interface: that is built for a mouse and keyboard. Its page editing covers text,
+drawing, highlighting and erasing, not moving or replacing pictures.
 
 ## How it fits together
 
@@ -18,6 +20,9 @@ It is not the desktop interface: that is built for a mouse and keyboard. Editing
   digital one is made with a certificate the person creates in the app or brings as a .p12 file. The certificate file
   stays in the app's private storage, locked with its password, which is asked for each time and never stored. A
   signed copy is a new document. Certificates on USB tokens or smart cards don't work.
+- Editing (`apps/pdfcraft-mobile/src/edit.rs`) uses the desktop engine as well. The app keeps a list of changes and has all
+  of them made from the original each time, so undo leaves one out. Erasing is a redaction: what was there leaves the file.
+  Only Latin, Greek and Cyrillic letters can be written: the app carries no other fonts.
 - The PDF tools are the desktop engine's too (`apps/pdfcraft-mobile/src/tools.rs`). Each makes a new document and leaves
   the original alone.
 - `data/Library.kt` keeps each PDF beside a small JSON record with its name, folder, tags and favourite mark. The trash

@@ -73,7 +73,8 @@ class ViewerActions(
     val addToLibrary: (() -> Unit)?,
     /** Sign, starting from this page. */
     val sign: (Int) -> Unit,
-    val tool: (Tool) -> Unit,
+    /** Use a tool, starting from this page. */
+    val tool: (Tool, Int) -> Unit,
     val submitPassword: (String) -> Unit,
     /** A page drawn this many pixels wide, or null when it can't be. */
     val page: suspend (Int, Int) -> ImageBitmap?,
@@ -104,7 +105,7 @@ fun ViewerScreen(
                     IconAction(Icons.Default.Share, stringResource(R.string.share)) { sharing = true }
                     MoreMenu(stringResource(R.string.more)) {
                         val tools = if (pages == null) emptyList() else Tool.entries.filter { it != Tool.Merge && (it != Tool.Unprotect || encrypted) }
-                        listOf(MenuItem(stringResource(R.string.save_copy), actions.saveCopy)) + tools.map { tool -> MenuItem(stringResource(tool.title)) { actions.tool(tool) } }
+                        listOf(MenuItem(stringResource(R.string.save_copy), actions.saveCopy)) + tools.map { tool -> MenuItem(stringResource(tool.title)) { actions.tool(tool, current) } }
                     }
                 },
             )

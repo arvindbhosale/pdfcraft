@@ -2,6 +2,8 @@ package com.arvindbhosale.pdfcraft.core
 
 import com.arvindbhosale.pdfcraft.data.Certificate
 import com.arvindbhosale.pdfcraft.data.Drawing
+import com.arvindbhosale.pdfcraft.data.PageEdit
+import com.arvindbhosale.pdfcraft.data.Paragraph
 import com.arvindbhosale.pdfcraft.data.Place
 import com.arvindbhosale.pdfcraft.data.PlacedPage
 import java.io.File
@@ -169,6 +171,17 @@ class PdfCore(private val program: File) {
 
     suspend fun unprotect(pdf: File, out: File, password: String?) {
         request(listOf("unprotect", pdf.path, "--out", out.path), JSONObject().putOpt("password", password))
+    }
+
+    /** A copy with these changes made, in order. It keeps the document's password. */
+    suspend fun edit(pdf: File, edits: List<PageEdit>, out: File, password: String?) {
+        request(listOf("edit", pdf.path, "--out", out.path), JSONObject().put("changes", JSONArray(edits.map { it.toJson() })).putOpt("password", password))
+    }
+
+    /** The text on `page` that can be changed. */
+    suspend fun paragraphs(pdf: File, page: Int, password: String?): List<Paragraph> {
+        val found = request(listOf("text", pdf.path, "--page", "$page"), JSONObject().putOpt("password", password)).getJSONArray("paragraphs")
+        return List(found.length()) { Paragraph.fromJson(found.getJSONObject(it)) }
     }
 
     private fun certificate(result: JSONObject) = Certificate(result.getString("name"), result.getLong("expires"))
