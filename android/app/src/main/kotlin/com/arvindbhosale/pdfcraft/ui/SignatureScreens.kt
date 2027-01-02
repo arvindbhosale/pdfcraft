@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -103,6 +105,7 @@ private const val MIN_FRAME = 0.04f
 private val BLACK = Color.Black
 
 /** The signatures kept, the ways to add one, and the ink of the one in use. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SignatureTray(signatures: Signatures, busy: Boolean, actions: SignActions) {
     var drawing by rememberSaveable { mutableStateOf(false) }
@@ -134,7 +137,8 @@ internal fun SignatureTray(signatures: Signatures, busy: Boolean, actions: SignA
         }
     }
     Text(stringResource(R.string.add_signature), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // In two rows where one is too short: a choice past the edge would not be found.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AddChip(Icons.Default.Draw, stringResource(R.string.signature_draw), busy) { drawing = true }
         AddChip(Icons.Default.PhotoLibrary, stringResource(R.string.signature_import), busy, actions.choosePicture)
         AddChip(Icons.Default.PhotoCamera, stringResource(R.string.signature_photo), busy, actions.photograph)

@@ -152,7 +152,6 @@ fun SignScreen(pages: List<PageSize>, firstPage: Int, alreadySigned: Boolean, si
                 }
                 Note(stringResource(if (alreadySigned) R.string.sign_only_digital else if (digital) R.string.sign_digital_text else R.string.sign_drawn_text))
                 if (digital) CertificateChoice(certificate, busy, actions)
-                SignatureTray(signatures, busy, actions)
                 if (place != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val size = stringResource(R.string.signature_size)
@@ -160,6 +159,7 @@ fun SignScreen(pages: List<PageSize>, firstPage: Int, alreadySigned: Boolean, si
                         Slider(width, { width = it }, Modifier.weight(1f).semantics { contentDescription = size }, valueRange = 0.12f..0.9f)
                     }
                 }
+                SignatureTray(signatures, busy, actions)
             }
         }
     }
