@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -38,6 +39,7 @@ import com.arvindbhosale.pdfcraft.core.ScanFilter
 import com.arvindbhosale.pdfcraft.data.Drawing
 import com.arvindbhosale.pdfcraft.data.InkPoint
 import com.arvindbhosale.pdfcraft.data.Place
+import com.arvindbhosale.pdfcraft.data.Signature
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -117,7 +119,7 @@ class ScanFlowTest {
         val (plain, signed, id) = listOf("plain.pdf", "signed.pdf", "me.p12").map { File(folder, it) }
         core.createPdf(listOf(photo("page.jpg", 900, 1200)), plain, PaperSize.A4)
         assertEquals("Asha Rao", core.createCertificate("Asha Rao", "long enough", id).name)
-        core.sign(plain, signed, 0, Place(0.5f, 0.8f, 0.4f, 0.1f), SIGNATURE, certificate = id, certificatePassword = "long enough")
+        core.sign(plain, signed, 0, Place(0.5f, 0.8f, 0.4f, 0.1f), Signature("drawn", SIGNATURE, null, SIGNATURE.ratio, null), certificate = id, certificatePassword = "long enough")
         assertEquals(listOf(DigitalSignature("Asha Rao", true)), core.info(signed).signatures)
     }
 
@@ -148,12 +150,12 @@ class ScanFlowTest {
 
         // Signing makes a new document and shows it.
         val open = model.screen
-        rule.runOnUiThread { model.saveDrawing(SIGNATURE) }
+        rule.runOnUiThread { model.addSignature(SIGNATURE) }
         rule.onNodeWithContentDescription("Sign").performClick()
         rule.onNodeWithText("Digital signature").performClick()
         rule.onNodeWithText("Create certificate").assertExists()
         screenshot("4a-sign-digital")
-        rule.onNodeWithText("Drawn signature").performClick()
+        rule.onNodeWithText("Signature").performClick()
         Thread.sleep(2_000)
         screenshot("4b-sign-drawn")
         rule.onNodeWithText("Save").performClick()
@@ -238,6 +240,81 @@ class ScanFlowTest {
         rule.waitUntil(WAIT) { model.documents.orEmpty().all { it.trashedAt != null } }
         rule.runOnUiThread { model.delete(ids) }
         rule.waitUntil(WAIT) { model.documents.orEmpty().isEmpty() }
+    }
+
+    /** From the Tools tab: a signature is typed, drawn, and taken from a photo of paper, which then signs the page. */
+    @Test
+    fun aSignatureIsImportedAndPutOnAPage() {
+        val model = ViewModelProvider(rule.activity)[AppModel::class.java]
+        val core = PdfCore(File(context.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
+        val form = File(folder, "Form.pdf").also { runBlocking { core.createPdf(listOf(photo("form.jpg", 900, 1200)), it, PaperSize.A4) } }
+        rule.runOnUiThread { model.importFiles(listOf(Uri.fromFile(form))) }
+        rule.waitUntil(WAIT) { (model.screen as? Screen.Viewer)?.document?.info != null && !model.busy }
+        rule.runOnUiThread {
+            model.goHome()
+            model.signatures.all.forEach { model.removeSignature(it.id) }
+        }
+        rule.onNodeWithText("Tools").performClick()
+        rule.onNodeWithText("Sign PDF").performClick()
+        rule.onNodeWithText("Form").performClick()
+        rule.waitUntilExactlyOneExists(hasText("Type") and isEnabled(), WAIT)
+        screenshot("16-sign-empty")
+
+        rule.onNodeWithText("Type").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("आशा Rao")
+        Thread.sleep(1_000)
+        screenshot("17-sign-type")
+        rule.onNodeWithText("Use").performClick()
+        rule.waitUntil(WAIT) { model.signatures.all.size == 1 && !model.busy }
+        rule.onNodeWithText("Draw").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Draw your signature here", substring = true).performTouchInput { swipe(percentOffset(0.1f, 0.6f), percentOffset(0.9f, 0.3f)) }
+        rule.onNodeWithText("Use").performClick()
+        rule.waitUntil(WAIT) { model.signatures.all.size == 2 && !model.busy }
+
+        rule.runOnUiThread { model.importSignature(Uri.fromFile(signedPaper())) }
+        rule.waitUntilExactlyOneExists(hasText("Use") and isEnabled(), WAIT)
+        rule.waitUntilExactlyOneExists(hasContentDescription("Photo with a frame", substring = true), WAIT)
+        screenshot("18-sign-import")
+        // A corner follows the finger, and the signature is taken anew.
+        rule.onNodeWithContentDescription("Photo with a frame", substring = true).performTouchInput { swipe(percentOffset(0.5f, 0.5f), percentOffset(0.52f, 0.52f)) }
+        rule.waitUntilExactlyOneExists(hasText("Use") and isEnabled(), WAIT)
+        rule.onNodeWithText("Use").performClick()
+        rule.waitUntil(WAIT) { model.signatures.all.size == 3 && model.signatureImport == null && !model.busy }
+        val taken = model.signatures.chosen!!
+        val picture = android.graphics.BitmapFactory.decodeFile(taken.picture!!.path)
+        assertEquals("the paper is gone", 0, Color.alpha(picture.getPixel(0, 0)))
+        assertTrue("trimmed to the ink: ${taken.ratio}", taken.ratio > 1.5f)
+        rule.onNodeWithContentDescription("Blue").performScrollTo().performClick()
+        rule.waitUntil(WAIT) { model.signatures.chosen?.color != null && !model.busy }
+        Thread.sleep(1_000)
+        screenshot("19-sign-place")
+
+        rule.onNodeWithText("Save").performClick()
+        rule.waitUntil(WAIT) { (model.screen as? Screen.Viewer)?.document?.info != null && !model.busy }
+        val signed = (model.screen as Screen.Viewer).document
+        assertEquals("Form (signed)", signed.name)
+        val page = android.graphics.BitmapFactory.decodeFile(runBlocking { core.renderPage(signed.file, 0, 600, folder) }.path)
+        val blue = (0 until page.width * page.height).count { page.getPixel(it % page.width, it / page.width).let { c -> Color.blue(c) > Color.red(c) + 80 } }
+        assertTrue("only $blue blue pixels", blue > 100)
+        Thread.sleep(1_000)
+        screenshot("20-signed-with-photo")
+    }
+
+    /** A signature in dark ink on a shadowed sheet. */
+    private fun signedPaper(): File {
+        val bitmap = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (x in 0 until 1600) {
+            val light = 225 - 70 * x / 1600
+            paint.color = Color.rgb(light, light - 4, light - 18)
+            canvas.drawRect(x.toFloat(), 0f, x + 1f, 1200f, paint)
+        }
+        paint.color = Color.rgb(35, 35, 45)
+        paint.textSize = 220f
+        paint.typeface = android.graphics.Typeface.create("cursive", android.graphics.Typeface.NORMAL)
+        canvas.drawText("Asha Rao", 350f, 650f, paint)
+        return File(folder, "paper.jpg").also { file -> file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
     }
 
     /** Write on a scan, change what was written while zoomed in, erase, undo, and save a copy. */

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Lock
@@ -64,6 +65,7 @@ import com.arvindbhosale.pdfcraft.data.SortOrder
 @get:StringRes
 val Tool.title: Int
     get() = when (this) {
+        Tool.Sign -> R.string.tool_sign
         Tool.Edit -> R.string.tool_edit
         Tool.Merge -> R.string.tool_merge
         Tool.Split -> R.string.tool_split
@@ -75,6 +77,7 @@ val Tool.title: Int
 
 private val Tool.text: Int
     get() = when (this) {
+        Tool.Sign -> R.string.tool_sign_text
         Tool.Edit -> R.string.tool_edit_text
         Tool.Merge -> R.string.tool_merge_text
         Tool.Split -> R.string.tool_split_text
@@ -86,6 +89,7 @@ private val Tool.text: Int
 
 private val Tool.icon: ImageVector
     get() = when (this) {
+        Tool.Sign -> Icons.Default.Draw
         Tool.Edit -> Icons.Default.EditNote
         Tool.Merge -> Icons.Default.CallMerge
         Tool.Split -> Icons.Default.CallSplit
@@ -200,7 +204,7 @@ fun ToolScreen(tool: Tool, name: String, size: Long, info: PdfInfo?, asksPasswor
                         Tool.Compress -> CompressChoices(busy, actions.compress)
                         Tool.Protect -> ProtectChoices(busy, actions.protect)
                         Tool.Unprotect -> Finish(R.string.tool_unprotect, !busy && info.encrypted, if (info.encrypted) R.string.unprotect_note else R.string.not_protected, actions.unprotect)
-                        Tool.Merge, Tool.Pages, Tool.Edit -> Unit
+                        Tool.Merge, Tool.Pages, Tool.Edit, Tool.Sign -> Unit
                     }
                 }
             }

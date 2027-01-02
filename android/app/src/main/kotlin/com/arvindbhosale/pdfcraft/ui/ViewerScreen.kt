@@ -71,8 +71,6 @@ class ViewerActions(
     val saveCopy: () -> Unit,
     /** Null for a document already in the library. */
     val addToLibrary: (() -> Unit)?,
-    /** Sign, starting from this page. */
-    val sign: (Int) -> Unit,
     /** Use a tool, starting from this page. */
     val tool: (Tool, Int) -> Unit,
     val submitPassword: (String) -> Unit,
@@ -101,7 +99,7 @@ fun ViewerScreen(
                 navigationIcon = { BackAction(actions.back) },
                 actions = {
                     actions.addToLibrary?.let { IconAction(Icons.Default.LibraryAdd, stringResource(R.string.add_to_library), onClick = it) }
-                    IconAction(Icons.Default.Draw, stringResource(R.string.sign), enabled = pages != null) { actions.sign(current) }
+                    IconAction(Icons.Default.Draw, stringResource(R.string.sign), enabled = pages != null) { actions.tool(Tool.Sign, current) }
                     IconAction(Icons.Default.Share, stringResource(R.string.share)) { sharing = true }
                     MoreMenu(stringResource(R.string.more)) {
                         val tools = if (pages == null) emptyList() else Tool.entries.filter { it != Tool.Merge && (it != Tool.Unprotect || encrypted) }

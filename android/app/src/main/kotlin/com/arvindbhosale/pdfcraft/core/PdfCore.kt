@@ -1,11 +1,13 @@
 package com.arvindbhosale.pdfcraft.core
 
+import com.arvindbhosale.pdfcraft.data.Area
 import com.arvindbhosale.pdfcraft.data.Certificate
-import com.arvindbhosale.pdfcraft.data.Drawing
 import com.arvindbhosale.pdfcraft.data.PageEdit
 import com.arvindbhosale.pdfcraft.data.Paragraph
 import com.arvindbhosale.pdfcraft.data.Place
 import com.arvindbhosale.pdfcraft.data.PlacedPage
+import com.arvindbhosale.pdfcraft.data.Signature
+import com.arvindbhosale.pdfcraft.data.parts
 import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
@@ -57,6 +59,9 @@ enum class ScanFilter(val argument: String) {
     /** Black and white has hard edges, which JPEG would smear. */
     val extension get() = if (this == BlackWhite) "png" else "jpg"
 }
+
+/** What was taken from `frame` of a photo turned `turn` quarters clockwise. `picture` is null when there is no ink. */
+class SignatureCut(val turn: Int, val frame: Area, val picture: File?, val ratio: Float)
 
 enum class PaperSize(val argument: String) { A4("a4"), Letter("letter"), Fit("fit") }
 
@@ -119,18 +124,35 @@ class PdfCore(private val program: File) {
 
     /**
      * Write a signed copy of `pdf`: a digital signature with `certificate`, or without one the
-     * drawing as ink on the page.
+     * signature alone on the page. In a digital signature a drawing has to be black.
      */
     suspend fun sign(
-        pdf: File, out: File, page: Int, place: Place, drawing: Drawing?, password: String? = null, certificate: File? = null, certificatePassword: String? = null,
+        pdf: File, out: File, page: Int, place: Place, signature: Signature?, password: String? = null, certificate: File? = null, certificatePassword: String? = null,
     ) {
         val request = JSONObject()
             .put("page", page)
             .put("place", JSONArray(listOf(place.left, place.top, place.width, place.height).map { it.toDouble() }))
-            .putOpt("strokes", drawing?.toJson())
+            .putOpt("strokes", signature?.drawing?.toJson())
+            .putOpt("color", signature?.color?.let(::parts))
             .putOpt("password", password)
             .putOpt("idPassword", certificatePassword)
-        request(listOf("sign", pdf.path, "--out", out.path) + if (certificate != null) listOf("--id", certificate.path) else emptyList(), request)
+        val files = listOf("--id" to certificate, "--image" to signature?.picture).flatMap { (name, file) -> if (file == null) emptyList() else listOf(name, file.path) }
+        request(listOf("sign", pdf.path, "--out", out.path) + files, request)
+    }
+
+    /**
+     * Take the signature out of `photo`, leaving the paper, into the PNG `out`. Without a `frame`
+     * the signature is looked for, and turned upright. `strength` is how faint ink may be, 0 to 100;
+     * `keep` leaves what is in the frame as it is.
+     */
+    suspend fun cutSignature(photo: File, out: File, turn: Int = 0, frame: Area? = null, strength: Int = 50, keep: Boolean = false): SignatureCut {
+        val request = JSONObject().put("turn", turn).putOpt("frame", frame?.toJson()).put("sensitivity", strength).put("keep", keep)
+        val result = request(listOf("signature", photo.path, "--out", out.path), request)
+        val edges = result.getJSONArray("frame").let { f -> List(4) { f.getDouble(it).toFloat() } }
+        val found = result.has("path")
+        return SignatureCut(
+            result.getInt("turn"), Area(edges[0], edges[1], edges[2], edges[3]), if (found) out else null, if (found) result.getInt("width").toFloat() / result.getInt("height") else 1f,
+        )
     }
 
     /** Make the person's own certificate, with its key, in a file only `password` opens. */

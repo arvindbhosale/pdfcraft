@@ -3,6 +3,7 @@ package com.arvindbhosale.pdfcraft
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -28,6 +29,8 @@ import com.arvindbhosale.pdfcraft.core.PdfCore
 import com.arvindbhosale.pdfcraft.core.PdfInfo
 import com.arvindbhosale.pdfcraft.core.QrCode
 import com.arvindbhosale.pdfcraft.core.ScanFilter
+import com.arvindbhosale.pdfcraft.core.SignatureCut
+import com.arvindbhosale.pdfcraft.data.Area
 import com.arvindbhosale.pdfcraft.data.BackupState
 import com.arvindbhosale.pdfcraft.data.Certificate
 import com.arvindbhosale.pdfcraft.data.Document
@@ -40,7 +43,9 @@ import com.arvindbhosale.pdfcraft.data.PlacedPage
 import com.arvindbhosale.pdfcraft.data.ScanDraft
 import com.arvindbhosale.pdfcraft.data.ScanPage
 import com.arvindbhosale.pdfcraft.data.Shelf
+import com.arvindbhosale.pdfcraft.data.Signature
 import com.arvindbhosale.pdfcraft.data.SignatureStore
+import com.arvindbhosale.pdfcraft.data.Signatures
 import com.arvindbhosale.pdfcraft.data.SortOrder
 import com.arvindbhosale.pdfcraft.ui.fileSize
 import com.arvindbhosale.pdfcraft.update.Release
@@ -67,8 +72,8 @@ import kotlinx.coroutines.withContext
 /** Text for the person, resolved where it is shown. */
 class Message(@param:StringRes val text: Int, vararg val details: String)
 
-/** What the app can do with a PDF, besides showing, sharing and signing it. */
-enum class Tool { Edit, Merge, Split, Pages, Compress, Protect, Unprotect }
+/** What the app can do with a PDF, besides showing and sharing it. */
+enum class Tool { Sign, Edit, Merge, Split, Pages, Compress, Protect, Unprotect }
 
 /** A PDF on screen. `library` is null for a file another app sent, until it is added. */
 class OpenDocument(val file: File, val name: String, val library: Document?, val cache: File) {
@@ -98,7 +103,6 @@ sealed interface Screen {
     data object Scan : Screen
     data object Backup : Screen
     data class Viewer(val document: OpenDocument) : Screen
-    data class Sign(val document: OpenDocument, val page: Int) : Screen
 
     /** Choosing the document for a tool, or the documents to merge. */
     data class Choose(val tool: Tool) : Screen
@@ -106,6 +110,11 @@ sealed interface Screen {
     /** `fromViewer`: going back shows the document again. */
     data class UseTool(val tool: Tool, val document: OpenDocument, val fromViewer: Boolean, val page: Int = 0) : Screen
     data object CreateQr : Screen
+}
+
+/** A photo a signature is being taken from, in a folder of its own. */
+class SignatureImport(val photo: File) {
+    val folder: File get() = photo.parentFile!!
 }
 
 /** Something ready to go to another app. */
@@ -116,7 +125,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val core = PdfCore(File(app.applicationInfo.nativeLibraryDir, "libpdfcraft_mobile.so"))
     private val library = Library(File(app.filesDir, "documents"))
     private val draft = ScanDraft(File(app.filesDir, "scan"))
-    private val signatures = SignatureStore(File(app.filesDir, "signature"))
+    private val signatureStore = SignatureStore(File(app.filesDir, "signature"))
     private val thumbnails = File(app.cacheDir, "thumbnails")
     private val looks = File(app.cacheDir, "looks")
     private val shared = File(app.cacheDir, "shared")
@@ -147,7 +156,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf<Screen>(Screen.Home)
         private set
     val scan = mutableStateListOf<ScanPage>()
-    var drawing by mutableStateOf<Drawing?>(null)
+    var signatures by mutableStateOf(Signatures())
+        private set
+    private val signatureLock = Mutex()
+    var signatureImport by mutableStateOf<SignatureImport?>(null)
         private set
     var certificate by mutableStateOf<Certificate?>(null)
         private set
@@ -174,8 +186,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             draft.load()
         }
         scan += pages
-        drawing = withContext(Dispatchers.IO) { signatures.drawing() }
-        certificate = withContext(Dispatchers.IO) { signatures.certificate() }
+        signatures = withContext(Dispatchers.IO) { signatureStore.signatures() }
+        certificate = withContext(Dispatchers.IO) { signatureStore.certificate() }
         if (pages.isNotEmpty()) screen = Screen.Scan
         refresh()
     }
@@ -392,7 +404,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun leaveViewer() {
         val document = when (val left = screen) {
             is Screen.Viewer -> left.document
-            is Screen.Sign -> left.document
             is Screen.UseTool -> left.document
             else -> return
         }
@@ -608,17 +619,67 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ── Signing ─────────────────────────────────────────────────────────────────────────────
 
-    fun startSigning(document: OpenDocument, page: Int) {
-        screen = Screen.Sign(document, page)
+    private fun changeSignatures(changed: Signatures) {
+        signatures = changed
+        // Changes can come faster than they are stored; each time the latest is.
+        task { signatureLock.withLock { signatures.let { withContext(Dispatchers.IO) { signatureStore.save(it) } } } }
     }
 
-    fun stopSigning(document: OpenDocument) {
-        screen = Screen.Viewer(document)
+    fun addSignature(drawn: Drawing) = changeSignatures(signatures.with(Signature(UUID.randomUUID().toString(), drawn, null, drawn.ratio, BLACK)))
+
+    /** `write` makes the picture, in the file it is given. */
+    private suspend fun addSignature(ratio: Float, color: Int?, inked: Boolean, write: (File) -> Unit) = signatureLock.withLock {
+        val id = UUID.randomUUID().toString()
+        val picture = signatureStore.picture(id)
+        withContext(Dispatchers.IO) {
+            picture.parentFile?.mkdirs()
+            write(picture)
+        }
+        val added = signatures.with(Signature(id, null, picture, ratio, color, inked))
+        signatures = added
+        withContext(Dispatchers.IO) { signatureStore.save(added) }
     }
 
-    fun saveDrawing(drawn: Drawing) {
-        drawing = drawn
-        task { withContext(Dispatchers.IO) { signatures.save(drawn) } }
+    /** Null chooses none: a digital signature can do without. */
+    fun chooseSignature(id: String?) = changeSignatures(signatures.copy(chosenId = id))
+
+    fun colorSignature(id: String, color: Int?) = changeSignatures(signatures.colored(id, color))
+
+    fun removeSignature(id: String) = changeSignatures(signatures.without(id))
+
+    suspend fun typedName(text: String, style: NameStyle): Bitmap = withContext(Dispatchers.Default) { Pictures.name(text, style) }
+
+    fun addTypedSignature(text: String, style: NameStyle) = task {
+        val name = typedName(text, style)
+        addSignature(name.width.toFloat() / name.height, BLACK, inked = true) { Pictures.writePng(name, it) }
+    }
+
+    fun importSignature(uri: Uri) = task {
+        val photo = File(File(opened, UUID.randomUUID().toString()), "photo")
+        withContext(Dispatchers.IO) {
+            photo.parentFile?.mkdirs()
+            Pictures.toSignaturePhoto(context, uri, photo)
+        }
+        signatureImport = SignatureImport(photo)
+    }
+
+    /** What the signature would be with this frame; see `PdfCore.cutSignature`. Null when it fails, which is then shown. */
+    suspend fun cutSignature(from: SignatureImport, turn: Int, frame: Area?, strength: Int, keep: Boolean): SignatureCut? = try {
+        core.cutSignature(from.photo, File(from.folder, "${UUID.randomUUID()}.png"), turn, frame, strength, keep)
+    } catch (e: IOException) {
+        message = explain(e)
+        null
+    }
+
+    fun useImported(from: SignatureImport, cut: SignatureCut, keep: Boolean) = task {
+        val picture = cut.picture ?: return@task
+        addSignature(cut.ratio, null, inked = !keep) { picture.copyTo(it, overwrite = true) }
+        endImport(from)
+    }
+
+    fun endImport(from: SignatureImport) {
+        signatureImport = null
+        viewModelScope.launch(Dispatchers.IO) { from.folder.deleteRecursively() }
     }
 
     fun createCertificate(name: String, password: String) = task {
@@ -637,24 +698,33 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun keep(made: Certificate, file: File) {
-        withContext(Dispatchers.IO) { signatures.save(made, file) }
+        withContext(Dispatchers.IO) { signatureStore.save(made, file) }
         certificate = made
     }
 
     fun removeCertificate() {
         certificate = null
-        task { withContext(Dispatchers.IO) { signatures.deleteCertificate() } }
+        task { withContext(Dispatchers.IO) { signatureStore.deleteCertificate() } }
     }
 
-    fun saveCertificate(target: Uri) = saveCopy(signatures.certificateFile, target)
+    fun saveCertificate(target: Uri) = saveCopy(signatureStore.certificateFile, target)
 
-    /** Without a certificate password the drawing alone is put on the page. The signed copy is a new document. */
-    fun sign(document: OpenDocument, page: Int, place: Place, drawing: Drawing?, certificatePassword: String?) = task {
+    /** Without a certificate password the signature alone is put on the page. The signed copy is a new document. */
+    fun sign(document: OpenDocument, page: Int, place: Place, signature: Signature?, certificatePassword: String?) = task {
         withContext(Dispatchers.IO) { opened.mkdirs() }
         val file = File(opened, "${UUID.randomUUID()}.pdf")
+        val picture = File(opened, "${UUID.randomUUID()}.png")
         try {
+            val drawing = signature?.drawing
+            val color = signature?.color ?: BLACK
+            val used = if (certificatePassword != null && drawing != null && color != BLACK) {
+                withContext(Dispatchers.IO) { Pictures.writePng(Pictures.drawn(drawing, color), picture) }
+                signature.copy(drawing = null, picture = picture)
+            } else {
+                signature
+            }
             core.sign(
-                document.file, file, page, place, drawing, document.password, signatures.certificateFile.takeIf { certificatePassword != null }, certificatePassword,
+                document.file, file, page, place, used, document.password, signatureStore.certificateFile.takeIf { certificatePassword != null }, certificatePassword,
             )
             val name = context.getString(R.string.signed_name, document.name)
             val pages = if (document.password == null) document.info?.pages?.size ?: 0 else 0
@@ -663,7 +733,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             openDocument(signed, document.password)
             backUpIfAutomatic()
         } finally {
-            withContext(Dispatchers.IO + NonCancellable) { file.delete() }
+            withContext(Dispatchers.IO + NonCancellable) {
+                file.delete()
+                picture.delete()
+            }
         }
     }
 
@@ -1026,6 +1099,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
         /** Copies of an edited document kept for undo; each can be as large as the document. */
         const val KEPT_COPIES = 5
+        const val BLACK = 0xFF shl 24
 
         /** Leaves room for what a tool adds to a name. */
         const val NAME_ROOM = 90

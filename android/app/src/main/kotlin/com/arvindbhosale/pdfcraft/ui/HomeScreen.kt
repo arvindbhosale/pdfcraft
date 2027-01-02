@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -294,13 +296,19 @@ private fun LibraryGrid(
     val ids = picked?.mapTo(HashSet()) { it.id }
     val space = if (state.grid) 12.dp else 0.dp
     val whole: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+    val filtered = !shelf.trash && (tags.isNotEmpty() || kept.any { it.favourite })
+    val grid = rememberLazyGridState()
+    // The grid keeps its first item in place, so what appears above it (the first folder, an update) would stay out of sight.
+    val above = Triple(state.update != null, filtered, folders)
+    val atTop = remember(above) { Snapshot.withoutReadObservation { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 } }
+    LaunchedEffect(above) { if (atTop) grid.scrollToItem(0) }
     LazyVerticalGrid(
-        if (state.grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1), modifier.fillMaxSize(), rememberLazyGridState(),
+        if (state.grid) GridCells.Adaptive(150.dp) else GridCells.Fixed(1), modifier.fillMaxSize(), grid,
         // The last row must scroll clear of the Scan button.
         contentPadding = PaddingValues(start = space, end = space, bottom = 96.dp), horizontalArrangement = Arrangement.spacedBy(space), verticalArrangement = Arrangement.spacedBy(space),
     ) {
         if (state.update != null && picked == null) item("update", whole) { UpdateCard(state.update, actions) }
-        if (!shelf.trash && (tags.isNotEmpty() || kept.any { it.favourite })) item("filters", whole) { Filters(shelf, tags, actions) }
+        if (filtered) item("filters", whole) { Filters(shelf, tags, actions) }
         if (shelf.trash) item("trash", whole) { Hint(stringResource(R.string.trash_text, Library.TRASH_DAYS)) }
         if (folders.isNotEmpty()) {
             item("folders", whole) { Heading(stringResource(R.string.folders)) }

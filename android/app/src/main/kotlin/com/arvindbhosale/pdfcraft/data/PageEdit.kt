@@ -87,7 +87,8 @@ sealed interface PageEdit {
 
 private fun opaque(red: Int, green: Int, blue: Int) = 0xFF shl 24 or (red shl 16) or (green shl 8) or blue
 
-private fun parts(color: Int) = JSONArray(listOf(16, 8, 0).map { short((color shr it and 0xFF) / 255f) })
+/** Red, green and blue from 0 to 1, as the PDF core takes a colour. */
+internal fun parts(color: Int) = JSONArray(listOf(16, 8, 0).map { short((color shr it and 0xFF) / 255f) })
 
 /** Enough digits for a page, and a request with many points stays small. */
 private fun short(value: Float) = Math.round(value * 10_000.0) / 10_000.0
