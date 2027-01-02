@@ -4,7 +4,7 @@
 //! was JBIG2, whichever is smallest; the original object is untouched (other pages may use it).
 //! CCITT fax and JBIG2 images decode through `ImageBudget::decode`, but for Group 3 on
 //! bytes, which PdfCraft's renderer may draw as other rows, and a JBIG2 page of other rows than the
-//! image's. DCT (JPEG) images in 8-bit gray and RGB layouts are decoded so unmarked samples
+//! image's. DCT (JPEG) images in 8-bit gray and RGB layouts, with or without an ICC profile, are decoded so unmarked samples
 //! remain; other codecs PdfCraft can't decode (JPX, and the other DCT layouts) return `None`, and the
 //! caller removes the whole image instead; that is fail-closed.
 
@@ -171,13 +171,39 @@ fn jpeg_samples(doc: &Document, s: &Stream, ncomp: usize, w: usize, h: usize) ->
     })
 }
 
-/// The component count a DCT image can be decoded with: its own colour space, and only the two
-/// raw device spaces. An Indexed or ICCBased JPEG is removed whole like any other layout the
-/// redaction path does not decode (#2246).
-fn dct_components(doc: &Document, s: &Stream) -> Option<usize> {
+/// The component count a DCT image can be decoded with: its own colour space, and only where the
+/// decoder's samples are that space's: the two raw device spaces, and an ICC profile of gray or RGB,
+/// which phones and cameras put in their photos. An Indexed JPEG, or any other layout the redaction
+/// path does not decode, is removed whole (#2246).
+fn dct_components(doc: &Document, budget: &mut ImageBudget, s: &Stream) -> Option<usize> {
     match &*crate::globals::followed(doc, s.dict.get(b"ColorSpace")?) {
         Object::Name(name) if matches!(name.as_slice(), b"DeviceGray" | b"G") => Some(1),
         Object::Name(name) if matches!(name.as_slice(), b"DeviceRGB" | b"RGB") => Some(3),
+        Object::Array(a) if a.first()?.as_name()? == b"ICCBased" => match &*crate::globals::followed(doc, a.get(1)?) {
+            Object::Stream(icc) => icc_components(doc, budget, icc),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Most bytes a colour profile may decode to; those in photos have a few hundred to a few thousand.
+const MAX_PROFILE: usize = 4 << 20;
+
+/// The components of a gray or RGB ICC profile whose header (ICC.1 §7.2: the colour space at byte
+/// 16, the signature at 36) and `/N` agree. `None` for any other: readers may then take the samples
+/// for another space's.
+fn icc_components(doc: &Document, budget: &mut ImageBudget, icc: &Stream) -> Option<usize> {
+    if data_elsewhere(doc, icc) {
+        return None;
+    }
+    let profile = budget.decode(doc, icc, MAX_PROFILE).ok()?;
+    if profile.get(36..40)? != b"acsp" {
+        return None;
+    }
+    match (profile.get(16..20)?, int_entry(doc, &icc.dict, b"N")?) {
+        (b"GRAY", 1) => Some(1),
+        (b"RGB ", 3) => Some(3),
         _ => None,
     }
 }
@@ -235,10 +261,44 @@ pub(crate) fn components(doc: &Document, s: &Stream) -> Option<usize> {
 }
 
 /// `Ok(Some(copy))` with the covered pixels cleared, `Ok(None)` when no pixel intersects,
-/// `Err(())` when the image can't be cleared (the caller removes it).
+/// `Err(())` when the image can't be cleared (the caller removes it). Cleared pixels take the colour
+/// `fill` of the box drawn over them where the image can hold it, else zero: whole pixels are
+/// cleared, so those along the box's edge show beside it.
 #[allow(clippy::result_unit_err)]
-pub(crate) fn clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]], budget: &mut ImageBudget) -> Result<Option<Stream>, ()> {
-    decode_and_clear(doc, s, ctm, rects, budget).ok_or(())
+pub(crate) fn clear(
+    doc: &Document,
+    s: &Stream,
+    ctm: &Matrix,
+    rects: &[[f64; 4]],
+    fill: Option<[f64; 3]>,
+    budget: &mut ImageBudget,
+) -> Result<Option<Stream>, ()> {
+    decode_and_clear(doc, s, ctm, rects, fill, budget).ok_or(())
+}
+
+/// The bits of one pixel of colour `fill` in an image of `ncomp` components of `bpc` bits, or
+/// `None` where samples aren't plainly gray or RGB levels (`/Decode`, Indexed, CMYK…).
+fn pixel_bits(doc: &Document, s: &Stream, ncomp: usize, bpc: usize, fill: [f64; 3]) -> Option<Vec<bool>> {
+    if s.dict.contains(b"Decode") || s.dict.contains(b"D") {
+        return None;
+    }
+    let cs = crate::globals::followed(doc, s.dict.get(b"ColorSpace")?);
+    let name = match &*cs {
+        Object::Name(n) => n.as_slice(),
+        Object::Array(a) => a.first()?.as_name()?,
+        _ => return None,
+    };
+    if !matches!(name, b"DeviceGray" | b"G" | b"CalGray" | b"DeviceRGB" | b"RGB" | b"CalRGB" | b"ICCBased") {
+        return None;
+    }
+    let [r, g, b] = fill.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    let levels = match ncomp {
+        1 => vec![0.299 * r + 0.587 * g + 0.114 * b],
+        3 => vec![r, g, b],
+        _ => return None,
+    };
+    let most = f64::from((1u32 << bpc) - 1);
+    Some(levels.into_iter().flat_map(|v| (0..bpc).rev().map(move |bit| (v * most).round() as u32 >> bit & 1 == 1)).collect())
 }
 
 /// What the stream's filter chain says about the codecs this path can clear. `None` when the
@@ -284,7 +344,14 @@ fn int_entry(doc: &Document, dict: &Dict, key: &[u8]) -> Option<i64> {
     crate::globals::followed(doc, dict.get(key)?).as_int()
 }
 
-fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]], budget: &mut ImageBudget) -> Option<Option<Stream>> {
+fn decode_and_clear(
+    doc: &Document,
+    s: &Stream,
+    ctm: &Matrix,
+    rects: &[[f64; 4]],
+    fill: Option<[f64; 3]>,
+    budget: &mut ImageBudget,
+) -> Option<Option<Stream>> {
     // Separate masks can retain the original image data.
     if s.dict.contains(b"SMask") || s.dict.contains(b"Mask") {
         return None;
@@ -305,9 +372,8 @@ fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]]
     let (w, h) = (w as usize, h as usize);
     let mask = matches!(s.dict.get(b"ImageMask"), Some(Object::Bool(true)));
     let (ncomp, bpc) = if mask { (1, 1) } else { (components(doc, s)?, int_entry(doc, &s.dict, b"BitsPerComponent")? as usize) };
-    // A JPEG is decoded only where the colour space names the device space the decoder produces;
-    // an Indexed or ICCBased JPEG keeps its bytes in another layout, so it is removed whole.
-    let ncomp = if is_dct { dct_components(doc, s)? } else { ncomp };
+    // A JPEG is decoded only where its colour space is one of the samples the decoder produces.
+    let ncomp = if is_dct { dct_components(doc, budget, s)? } else { ncomp };
     // JBIG2 codes one-bit images of one component (ISO 32000-2 §7.4.7).
     if !matches!(bpc, 1 | 2 | 4 | 8 | 16) || (is_jbig2 && (ncomp, bpc) != (1, 1)) {
         return None;
@@ -353,6 +419,7 @@ fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]]
     } else {
         false
     };
+    let paint = fill.filter(|_| !mask).and_then(|fill| pixel_bits(doc, s, ncomp, bpc, fill));
     let mut cleared = 0usize;
     for j in 0..h {
         // Image space has its origin at the bottom left; row 0 is at the top.
@@ -377,7 +444,7 @@ fn decode_and_clear(doc: &Document, s: &Stream, ctm: &Matrix, rects: &[[f64; 4]]
             for bit in start..start + bits_per_pixel {
                 let (byte, shift) = (bit / 8, 7 - bit % 8);
                 let b = data.get_mut(byte)?;
-                if clear_bit {
+                if paint.as_ref().and_then(|p| p.get(bit - start)).copied().unwrap_or(clear_bit) {
                     *b |= 1 << shift;
                 } else {
                     *b &= !(1 << shift);

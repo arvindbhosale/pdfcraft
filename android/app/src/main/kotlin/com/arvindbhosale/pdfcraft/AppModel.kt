@@ -33,6 +33,8 @@ import com.arvindbhosale.pdfcraft.data.Certificate
 import com.arvindbhosale.pdfcraft.data.Document
 import com.arvindbhosale.pdfcraft.data.Drawing
 import com.arvindbhosale.pdfcraft.data.Library
+import com.arvindbhosale.pdfcraft.data.PageEdit
+import com.arvindbhosale.pdfcraft.data.Paragraph
 import com.arvindbhosale.pdfcraft.data.Place
 import com.arvindbhosale.pdfcraft.data.PlacedPage
 import com.arvindbhosale.pdfcraft.data.ScanDraft
@@ -66,7 +68,7 @@ import kotlinx.coroutines.withContext
 class Message(@param:StringRes val text: Int, vararg val details: String)
 
 /** What the app can do with a PDF, besides showing, sharing and signing it. */
-enum class Tool { Merge, Split, Pages, Compress, Protect, Unprotect }
+enum class Tool { Edit, Merge, Split, Pages, Compress, Protect, Unprotect }
 
 /** A PDF on screen. `library` is null for a file another app sent, until it is added. */
 class OpenDocument(val file: File, val name: String, val library: Document?, val cache: File) {
@@ -74,6 +76,21 @@ class OpenDocument(val file: File, val name: String, val library: Document?, val
     var password: String? = null
     var asksPassword by mutableStateOf(false)
     var passwordWrong by mutableStateOf(false)
+    var editing by mutableStateOf(Editing())
+}
+
+/** Changes to a document's pages, not saved yet. */
+class Editing {
+    /** All that were asked for, in order. */
+    var edits by mutableStateOf<List<PageEdit>>(emptyList())
+
+    /** Those made in `result`, which is null while there are none. */
+    var applied by mutableStateOf<List<PageEdit>>(emptyList())
+
+    /** The latest copies, oldest first, each with the changes in it: the next change is added to one, and undo returns to one. */
+    val copies = mutableListOf<Pair<List<PageEdit>, File>>()
+    val result get() = copies.lastOrNull { it.first == applied }?.second
+    var work: Job? = null
 }
 
 sealed interface Screen {
@@ -87,7 +104,7 @@ sealed interface Screen {
     data class Choose(val tool: Tool) : Screen
 
     /** `fromViewer`: going back shows the document again. */
-    data class UseTool(val tool: Tool, val document: OpenDocument, val fromViewer: Boolean) : Screen
+    data class UseTool(val tool: Tool, val document: OpenDocument, val fromViewer: Boolean, val page: Int = 0) : Screen
     data object CreateQr : Screen
 }
 
@@ -196,6 +213,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         e is CoreException && e.code == "signing-not-allowed" -> Message(R.string.error_signing_not_allowed)
         e is CoreException && e.code == "change-not-allowed" -> Message(R.string.error_change_not_allowed)
         e is CoreException && e.code == "signed" -> Message(R.string.error_signed)
+        e is CoreException && e.code == "no-letter" -> Message(R.string.error_no_letter, e.message.orEmpty())
+        e is CoreException && e.code == "marked" -> Message(R.string.error_marked)
+        e is CoreException && e.code == "whole-picture" -> Message(R.string.error_whole_picture)
         e is CoreException && e.code == "not-smaller" -> Message(R.string.error_not_smaller)
         e is CoreException && e.code == "merge-protected" -> Message(R.string.error_merge_protected, e.message.orEmpty())
         e is CoreException && e.code == "merge-not-allowed" -> Message(R.string.error_merge_not_allowed, e.message.orEmpty())
@@ -399,11 +419,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         load(it)
     }
 
-    fun startTool(tool: Tool, document: OpenDocument) {
-        screen = Screen.UseTool(tool, document, fromViewer = true)
+    fun startTool(tool: Tool, document: OpenDocument, page: Int) {
+        screen = Screen.UseTool(tool, document, fromViewer = true, page)
     }
 
     fun leaveTool(tool: Screen.UseTool) {
+        tool.document.editing.work?.cancel()
+        tool.document.editing = Editing()
         if (tool.fromViewer) screen = Screen.Viewer(tool.document) else goHome()
     }
 
@@ -459,6 +481,88 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun arrangePages(document: OpenDocument, pages: List<PlacedPage>) = task {
         val name = context.getString(R.string.pages_name, document.name.take(NAME_ROOM))
         make(name, document.library?.folder, keptPassword(document)) { core.arrange(document.file, pages, it, document.password) }
+    }
+
+    fun addEdit(document: OpenDocument, edit: PageEdit) {
+        document.editing.edits += edit
+        applyEdits(document)
+    }
+
+    fun undoEdit(document: OpenDocument) {
+        document.editing.edits = document.editing.edits.dropLast(1)
+        applyEdits(document)
+    }
+
+    /**
+     * Make the changes: on top of the copy that has the most of them, or of the original. What is
+     * asked for meanwhile waits and is then done together.
+     */
+    private fun applyEdits(document: OpenDocument) {
+        val editing = document.editing
+        if (editing.work?.isActive == true) return
+        editing.work = viewModelScope.launch {
+            while (editing.edits != editing.applied) {
+                val edits = editing.edits
+                try {
+                    if (edits.isNotEmpty() && editing.copies.none { it.first == edits }) {
+                        val base = editing.copies.filter { (made, _) -> made.size < edits.size && edits.subList(0, made.size) == made }.maxByOrNull { it.first.size }
+                        val copy = File(document.cache, "edited-${UUID.randomUUID()}.pdf")
+                        withContext(Dispatchers.IO) { document.cache.mkdirs() }
+                        core.edit(base?.second ?: document.file, edits.drop(base?.first?.size ?: 0), copy, document.password)
+                        editing.copies += edits to copy
+                    }
+                    editing.applied = edits
+                    val old = editing.copies.dropLast(KEPT_COPIES).filter { it.first != edits }
+                    editing.copies -= old.toSet()
+                    withContext(Dispatchers.IO) {
+                        for ((_, file) in old) {
+                            file.delete()
+                            drawnFrom(document, file).deleteRecursively()
+                        }
+                    }
+                } catch (e: IOException) {
+                    // Back to what is known to work.
+                    editing.edits = editing.applied
+                    message = explain(e)
+                }
+            }
+        }
+    }
+
+    private fun drawnFrom(document: OpenDocument, edited: File) = File(document.cache, edited.nameWithoutExtension)
+
+    /** A page as the changes made so far leave it. */
+    suspend fun editedPage(document: OpenDocument, page: Int, width: Int): File? {
+        val edited = document.editing.result ?: return page(document, page, width)
+        return try {
+            val folder = drawnFrom(document, edited)
+            val drawn = File(folder, "w$width-$page.jpg")
+            withContext(Dispatchers.IO) { folder.mkdirs() }
+            if (drawn.isFile) drawn else core.renderPage(edited, page, width, folder, document.password)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    suspend fun paragraphs(document: OpenDocument, page: Int): List<Paragraph>? {
+        val file = document.editing.result ?: document.file
+        return try {
+            core.paragraphs(file, page, document.password)
+        } catch (e: IOException) {
+            // A file just replaced by the next change is read again after it.
+            if (file == (document.editing.result ?: document.file)) message = explain(e)
+            null
+        }
+    }
+
+    fun saveEdits(document: OpenDocument) = task {
+        val editing = document.editing
+        val wanted = editing.edits
+        editing.work?.join()
+        // One that failed was reported and taken back; the person decides what to do without it.
+        val edited = editing.result.takeIf { editing.edits == wanted && editing.applied == wanted } ?: return@task
+        val name = context.getString(R.string.edited_name, document.name.take(NAME_ROOM))
+        make(name, document.library?.folder, keptPassword(document)) { out -> withContext(Dispatchers.IO) { edited.copyTo(out, overwrite = true) } }
     }
 
     fun compress(document: OpenDocument, quality: CompressQuality) = task {
@@ -919,6 +1023,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         /** The other app may still be reading: copies made for sharing are kept for a day. */
         const val SHARED_FOR = 24 * 60 * 60 * 1000L
         const val TRASHED_FOR = Library.TRASH_DAYS * 24 * 60 * 60 * 1000L
+
+        /** Copies of an edited document kept for undo; each can be as large as the document. */
+        const val KEPT_COPIES = 5
 
         /** Leaves room for what a tool adds to a name. */
         const val NAME_ROOM = 90

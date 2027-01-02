@@ -170,6 +170,8 @@ pub(crate) struct Output {
 
 pub(crate) struct Scope<'a> {
     pub rects: &'a [[f64; 4]],
+    /// Apply: the colour of the boxes that will be drawn over `rects`, when they all have the same.
+    pub fill: Option<[f64; 3]>,
     pub mode: Mode,
     pub report: &'a mut Report,
     /// What the images it clears may spend, shared by all the pages of a run.
@@ -231,6 +233,7 @@ impl<'a> Scope<'a> {
     pub fn new(rects: &'a [[f64; 4]], mode: Mode, report: &'a mut Report, budget: DecodeBudget, images: &'a mut ImageBudget) -> Self {
         Scope {
             rects,
+            fill: None,
             mode,
             report,
             images,
@@ -1386,7 +1389,7 @@ fn xobject(
                 out.doomed.push(r);
                 return Some(None);
             }
-            match image::clear(doc, s, &gs.ctm, scope.rects, &mut *scope.images) {
+            match image::clear(doc, s, &gs.ctm, scope.rects, scope.fill, &mut *scope.images) {
                 Ok(None) => None,
                 Ok(Some(new)) => {
                     let nr = doc.add(Object::Stream(new));

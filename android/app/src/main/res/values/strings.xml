@@ -98,6 +98,34 @@
 
     <!-- Tools -->
     <string name="pdf_tools">PDF tools</string>
+    <string name="tool_edit">Edit PDF</string>
+    <string name="tool_edit_text">Change or add text, draw, highlight and erase.</string>
+    <string name="edit_text">Edit text</string>
+    <string name="edit_text_hint">Tap a text in a frame to change it. Use two fingers to zoom.</string>
+    <string name="edit_no_text">There is no text to change on this page. On a scan the words are part of a picture: erase them, then add new text in their place.</string>
+    <string name="edit_write">Add text</string>
+    <string name="edit_write_hint">Tap where the text should start.</string>
+    <string name="edit_pen">Pen</string>
+    <string name="edit_pen_hint">Draw with one finger. Use two to zoom.</string>
+    <string name="edit_highlight">Highlighter</string>
+    <string name="edit_highlight_hint">Draw over the text with one finger. Use two to zoom.</string>
+    <string name="edit_erase">Erase</string>
+    <string name="edit_erase_hint">Drag across an area. What is in it is removed from the new document for good.</string>
+    <string name="edited_name">%1$s (edited)</string>
+    <string name="discard_edits_title">Discard your changes?</string>
+    <string name="discard_edits_text">What you changed in this document will be lost.</string>
+    <string name="line_width">Line width</string>
+    <string name="text">Text</string>
+    <string name="text_size">Text size</string>
+    <string name="bold">Bold</string>
+    <string name="remove_text">Remove this text</string>
+    <string name="colour_black">Black</string>
+    <string name="colour_white">White</string>
+    <string name="colour_blue">Blue</string>
+    <string name="colour_red">Red</string>
+    <string name="colour_green">Green</string>
+    <string name="colour_yellow">Yellow</string>
+    <string name="colour_pink">Pink</string>
     <string name="tool_merge">Merge documents</string>
     <string name="tool_merge_text">Join several documents into one, in the order you choose.</string>
     <string name="tool_split">Split document</string>
@@ -299,6 +327,9 @@
     <string name="error_signing_not_allowed">This document’s author doesn’t allow it to be signed.</string>
     <string name="error_change_not_allowed">This document’s author doesn’t allow it to be changed this way.</string>
     <string name="error_signed">This document is digitally signed. Changing it would break the signature.</string>
+    <string name="error_no_letter">The app has no font for “%1$s”. For now it writes Latin, Greek and Cyrillic letters.</string>
+    <string name="error_marked">This document has areas marked for removal by another app. Remove or apply those marks there first.</string>
+    <string name="error_whole_picture">Part of this picture can’t be erased: it is stored in a way the app can’t change. You can still add text or draw on it.</string>
     <string name="error_not_smaller">This document can’t be made any smaller this way.</string>
     <string name="error_merge_protected">“%1$s” has a password. Remove it first, then merge.</string>
     <string name="error_merge_not_allowed">The author of “%1$s” doesn’t allow its pages to be copied.</string>

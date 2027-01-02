@@ -17,6 +17,8 @@
 //! pdfcraft-mobile split  FILE --out PREFIX             (the same)
 //! pdfcraft-mobile pages|protect|unprotect FILE --out FILE          (the same)
 //! pdfcraft-mobile compress FILE --out FILE --quality screen|print  (the same)
+//! pdfcraft-mobile text FILE --page N                   (request on standard input, edit.rs)
+//! pdfcraft-mobile edit FILE --out FILE                 (the same)
 //! ```
 //!
 //! Pages count from 0. The result is one JSON line on standard output. A failure is one JSON
@@ -24,6 +26,7 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod edit;
 mod filter;
 mod signing;
 mod tools;
@@ -39,7 +42,7 @@ use pdfcraft_create::{ImagePage, ImageResolution};
 use pdfcraft_render::{OpenError, PageRenderer, RenderConfig, RenderRequest, RequestKind};
 use serde_json::{Value, json};
 
-/// Largest request read: a drawn signature or a long page order is the only long part, and
+/// Largest request read: a drawing or a long page order is the only long part, and
 /// either is a few thousand numbers.
 const MAX_REQUEST: u64 = 4 << 20;
 /// Largest picture read: above any phone camera's full-page shot, and about 150 MB as RGB.
@@ -326,8 +329,10 @@ fn run() -> Result<Value, Failure> {
         Some("compress") => tools::compress(args),
         Some("protect") => tools::protect(args),
         Some("unprotect") => tools::unprotect(args),
+        Some("text") => edit::text(args),
+        Some("edit") => edit::edit(args),
         _ => Err(Failure::usage(
-            "the commands are info, render, filter, create, sign, new-id, show-id, merge, split, pages, compress, protect and unprotect",
+            "the commands are info, render, filter, create, sign, new-id, show-id, merge, split, pages, compress, protect, unprotect, text and edit",
         )),
     }
 }

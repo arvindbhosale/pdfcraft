@@ -33,8 +33,14 @@ fn one_page(content: &[u8], extra_res: &str, extra: Vec<Vec<u8>>) -> Document {
 }
 
 fn mark(doc: &mut Document, page: usize, rects: &[[f64; 4]], overlay: &str) {
+    mark_filled(doc, page, rects, overlay, None);
+}
+
+/// The same with a box of colour `fill` instead of the usual one.
+fn mark_filled(doc: &mut Document, page: usize, rects: &[[f64; 4]], overlay: &str, fill: Option<[f64; 3]>) {
     let shape = Shape::Redact { quads: rects.iter().map(|r| rect_quad(*r)).collect(), overlay: overlay.into(), look: Default::default() };
-    let style = Style::default_for(&shape);
+    let usual = Style::default_for(&shape);
+    let style = Style { fill: fill.or(usual.fill), ..usual };
     add_annotation(doc, &NewAnnotation { page, shape, style, contents: String::new(), author: "Tester".into() }, &Meta::default()).unwrap();
 }
 
@@ -567,10 +573,10 @@ fn removed_text_kept_for_the_metadata_check_is_bounded_per_document() {
     let rects = [[5.0, 99.0, 200.0, 102.0]];
     let kept = |a: &Applying| a.removed_text.iter().map(String::len).sum::<usize>();
     let first = pdfcraft_model::pages(&doc).swap_remove(0);
-    redact_page_content(&mut doc, &mut applying, 0, &first, &rects).unwrap();
+    redact_page_content(&mut doc, &mut applying, 0, &first, &rects, None).unwrap();
     assert_eq!((kept(&applying), applying.removed_cut), (9_216_000, false), "one page fits");
     let second = pdfcraft_model::pages(&doc).swap_remove(1);
-    redact_page_content(&mut doc, &mut applying, 1, &second, &rects).unwrap();
+    redact_page_content(&mut doc, &mut applying, 1, &second, &rects, None).unwrap();
     assert!(applying.removed_cut, "the second page passes the document's limit");
     assert!(kept(&applying) <= interp::MAX_REMOVED_BYTES, "kept {} bytes", kept(&applying));
 }
@@ -1120,6 +1126,30 @@ fn images_are_removed_or_have_their_pixels_cleared() {
     assert_eq!(s.decoded().unwrap(), [0, 0, 255, 255], "pixels 1–2 (x 100–120) cleared");
     let Object::Stream(orig) = &*doc.get(ObjRef::new(7, 0)) else { panic!() };
     assert_eq!(orig.decoded().unwrap(), [255; 4], "the shared original is untouched");
+}
+
+/// Whole pixels are cleared, so those along a box's edge show beside it: black ones would draw a
+/// dark line around a box of the paper's colour.
+#[test]
+fn cleared_pixels_take_the_colour_of_the_box_over_them() {
+    let cases = [
+        ("/DeviceGray /BitsPerComponent 8", [0.8; 3], vec![255; 4], vec![204, 204, 255, 255]),
+        ("/DeviceRGB /BitsPerComponent 8", [1.0, 0.8, 0.0], vec![255; 12], vec![255, 204, 0, 255, 204, 0, 255, 255, 255, 255, 255, 255]),
+        // Samples that aren't levels of gray are cleared as before.
+        ("/DeviceGray /Decode [1 0] /BitsPerComponent 8", [0.8; 3], vec![9; 4], vec![0, 0, 9, 9]),
+    ];
+    for (space, fill, samples, cleared) in cases {
+        let img = stream(&format!("/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace {space}"), samples);
+        let mut doc = one_page(b"q 40 0 0 10 100 100 cm /Im1 Do Q", "/XObject << /Im1 7 0 R >>", vec![img]);
+        mark_filled(&mut doc, 0, &[[95.0, 95.0, 120.0, 115.0]], "", Some(fill));
+        apply(&mut doc, None).unwrap();
+        let p = pdfcraft_model::pages(&doc).swap_remove(0);
+        let res = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
+        let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
+        let new = xo.iter().find(|(k, _)| k.starts_with(b"PCRedacted")).map(|(_, v)| v.clone()).expect("a cleared copy");
+        let Object::Stream(s) = &*doc.resolve(&new) else { panic!() };
+        assert_eq!(s.decoded().unwrap(), cleared, "{space}");
+    }
 }
 
 /// `/Subtype 8 0 R` naming `/Image` is still an image, and the renderer draws it. Redaction read
@@ -2031,7 +2061,8 @@ fn a_jbig2_image_past_the_runs_allowance_stops_the_run() {
     let image = Stream::from_raw(dict, pdfcraft_filters::encode_jbig2_generic(&[0xFF; 4], 16, 2).unwrap());
     let doc = Document::new_empty();
     let half = [[0.0, 0.0, 0.5, 1.0]];
-    let clear = |work| crate::image::clear(&doc, &image, &pdfcraft_content::Matrix::IDENTITY, &half, &mut pdfcraft_cos::ImageBudget::with_work(work));
+    let clear =
+        |work| crate::image::clear(&doc, &image, &pdfcraft_content::Matrix::IDENTITY, &half, None, &mut pdfcraft_cos::ImageBudget::with_work(work));
     assert!(matches!(clear(u64::MAX), Ok(Some(_))), "cleared in a copy");
     assert!(matches!(clear(0), Err(())), "it can't be cleared");
 
@@ -6724,6 +6755,27 @@ fn an_rgb_jpeg_scan_is_cleared_not_removed() {
     assert!(pixel(4, 4).iter().all(|&sample| sample > 100), "unmarked RGB pixels keep the scan: {:?}", pixel(4, 4));
 }
 
+/// Phones put a colour profile in their photos. One that isn't of the JPEG's components says
+/// nothing sure about its samples, so that image is still removed whole.
+#[test]
+fn a_jpeg_scan_with_a_colour_profile_is_cleared_when_the_profile_fits() {
+    let rgb = vec![200u8; 16 * 16 * 3];
+    let mut jpeg = Vec::new();
+    ::image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode(&rgb, 16, 16, ::image::ExtendedColorType::Rgb8).unwrap();
+    let img =
+        stream("/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace [/ICCBased 8 0 R] /BitsPerComponent 8 /Filter /DCTDecode", &jpeg);
+    for (n, space, cleared) in [(3, b"RGB ", 1), (3, b"Lab ", 0), (1, b"RGB ", 0), (1, b"GRAY", 0)] {
+        let mut profile = vec![0u8; 128];
+        profile[16..20].copy_from_slice(space);
+        profile[36..40].copy_from_slice(b"acsp");
+        let mut doc =
+            one_page(b"q 300 0 0 300 0 0 cm /Im0 Do Q", "/XObject << /Im0 7 0 R >>", vec![img.clone(), stream(&format!("/N {n}"), &profile)]);
+        mark(&mut doc, 0, &[[125.0, 125.0, 175.0, 175.0]], "");
+        let report = apply(&mut doc, None).unwrap();
+        assert_eq!((report.images_removed, report.images_cleared), (1 - cleared, cleared), "{n} {space:?}: {report:?}");
+    }
+}
+
 /// A 16×16 grey JPEG scan on a 300×300 page, its dictionary's `/Width` and `/Height` as given
 /// (so a reference can stand for either), with `extra` objects after the page's own.
 fn jpeg_page(width: &str, height: &str, extra: Vec<Vec<u8>>) -> Document {
@@ -6991,7 +7043,8 @@ fn a_cleared_copy_keeps_no_parameters_for_data_in_another_file() {
         let doc = one_page(b"q 20 0 0 10 100 100 cm /Im Do Q", "/XObject << /Im 7 0 R >>", objects);
         let Object::Stream(s) = &*doc.get(ObjRef::new(7, 0)) else { panic!("object 7 is the image") };
         let left = [[0.0, 0.0, 0.4, 1.0]];
-        let copy = crate::image::clear(&doc, s, &pdfcraft_content::Matrix::IDENTITY, &left, &mut pdfcraft_cos::ImageBudget::with_work(u64::MAX));
+        let copy =
+            crate::image::clear(&doc, s, &pdfcraft_content::Matrix::IDENTITY, &left, None, &mut pdfcraft_cos::ImageBudget::with_work(u64::MAX));
         if elsewhere {
             assert!(copy.is_err(), "{f}: removed whole, not cleared in a copy");
             continue;
@@ -8584,7 +8637,8 @@ fn a_jpeg_image_past_the_runs_allowance_stops_the_run() {
     let image = Stream::from_raw(raw, jpeg.clone());
     let doc = Document::new_empty();
     let half = [[0.0, 0.0, 0.5, 1.0]];
-    let clear = |work| crate::image::clear(&doc, &image, &pdfcraft_content::Matrix::IDENTITY, &half, &mut pdfcraft_cos::ImageBudget::with_work(work));
+    let clear =
+        |work| crate::image::clear(&doc, &image, &pdfcraft_content::Matrix::IDENTITY, &half, None, &mut pdfcraft_cos::ImageBudget::with_work(work));
     assert!(matches!(clear(u64::MAX), Ok(Some(_))), "cleared in a copy");
     assert!(matches!(clear(0), Err(())), "the scan was decoded without paying for it");
 
@@ -8678,7 +8732,7 @@ fn an_image_whose_size_is_a_reference_is_charged_its_pixels() {
         let Object::Stream(s) = &*doc.get(ObjRef::new(7, 0)) else { panic!("object 7 is the image") };
         let mut budget = pdfcraft_cos::ImageBudget::with_work(1 << 20);
         let left = [[0.0, 0.0, 0.4, 1.0]];
-        let copy = crate::image::clear(&doc, s, &pdfcraft_content::Matrix::IDENTITY, &left, &mut budget);
+        let copy = crate::image::clear(&doc, s, &pdfcraft_content::Matrix::IDENTITY, &left, None, &mut budget);
         assert!(matches!(copy, Ok(Some(_))), "{size}: cleared in a copy");
         budget.work_left()
     };

@@ -25,7 +25,7 @@ struct ToolRequest {
     names: Option<Vec<String>>,
 }
 
-fn refused(e: EditError) -> Failure {
+pub(crate) fn refused(e: EditError) -> Failure {
     let code = match e {
         EditError::NotPermitted(_) => "change-not-allowed",
         EditError::Signed | EditError::SignedRewrite(_) => "signed",
@@ -34,14 +34,14 @@ fn refused(e: EditError) -> Failure {
     Failure::new(code, e)
 }
 
-struct Source {
-    session: Session,
-    doc: DocId,
-    pages: usize,
+pub(crate) struct Source {
+    pub session: Session,
+    pub doc: DocId,
+    pub pages: usize,
     size: usize,
 }
 
-fn open(args: &Args, password: Option<&str>) -> Result<Source, Failure> {
+pub(crate) fn open(args: &Args, password: Option<&str>) -> Result<Source, Failure> {
     let bytes = Arc::new(read(args.only_operand()?)?);
     let (mut session, size) = (Session::new(), bytes.len());
     let doc = session.open("document.pdf", None, bytes, password)?;
@@ -50,13 +50,13 @@ fn open(args: &Args, password: Option<&str>) -> Result<Source, Failure> {
 }
 
 impl Source {
-    fn refuse_signed(&self) -> Result<(), Failure> {
+    pub fn refuse_signed(&self) -> Result<(), Failure> {
         if self.session.get(self.doc).is_some_and(|d| d.is_signed()) { Err(refused(EditError::Signed)) } else { Ok(()) }
     }
 }
 
 /// Never hand over a file that doesn't open again with the pages it should have.
-fn finish(out: &str, bytes: &Arc<Vec<u8>>, password: Option<&str>, pages: usize) -> Result<Value, Failure> {
+pub(crate) fn finish(out: &str, bytes: &Arc<Vec<u8>>, password: Option<&str>, pages: usize) -> Result<Value, Failure> {
     let mut session = Session::new();
     let again = session.open("result.pdf", None, bytes.clone(), password)?;
     let found = session.get(again).map_or(0, |d| d.info.pages.len());
