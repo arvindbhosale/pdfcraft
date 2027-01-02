@@ -13,9 +13,7 @@ It is not the desktop interface: that is built for a mouse and keyboard. Editing
   program inside the APK (`libpdfcraft_mobile.so`), which `core/PdfCore.kt` starts once per request. There is no JNI,
   because the workspace forbids `unsafe`, and a PDF that crashes the core doesn't take the app with it.
 - Scanning uses Google's ML Kit document scanner (edge detection, cropping, its own touch-up). Phones without it get
-  the camera app or the gallery instead. Neither its resolution nor its JPEG quality can be set.
-- The looks a scan can have are `apps/pdfcraft-mobile/src/filter.rs`. All but Original even out the light and sharpen;
-  new pages open in Clean. Black & white enlarges small pictures first, so that letters keep smooth edges.
+  the camera app or the gallery instead.
 - Signing is the desktop engine's (`apps/pdfcraft-mobile/src/signing.rs`): a drawn signature goes on the page as ink, a
   digital one is made with a certificate the person creates in the app or brings as a .p12 file. The certificate file
   stays in the app's private storage, locked with its password, which is asked for each time and never stored. A
@@ -25,6 +23,9 @@ It is not the desktop interface: that is built for a mouse and keyboard. Editing
 - `data/Library.kt` keeps each PDF beside a small JSON record with its name, folder, tags and favourite mark. The trash
   is emptied after 30 days.
 - QR codes are read by Google's code scanner, and made or found in a picture with ZXing (Apache-2.0).
+- The looks a scan can have are `apps/pdfcraft-mobile/src/filter.rs`. All but Original even out the light and sharpen;
+  new pages open in Clean. Black & white enlarges small pictures first, so that letters keep smooth edges.
+  Google's scanner lets no app choose its resolution or JPEG quality.
 - `update/` looks at this repository's latest release when the app starts; see Releasing.
 - `backup/` signs in with Google and copies documents to a "PDF Craft backup" folder in the person's Drive. It asks
   for the `drive.file` permission only, so it can see only the files it made. Nothing is ever deleted from Drive:
