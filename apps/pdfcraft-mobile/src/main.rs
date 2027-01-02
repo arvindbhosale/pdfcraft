@@ -8,7 +8,7 @@
 //! pdfcraft-mobile info   FILE [--password-stdin]
 //! pdfcraft-mobile render FILE --out PREFIX [--pages N|N-M] (--width PX | --dpi N)
 //!                        [--format jpeg|png] [--quality 1-100] [--export] [--password-stdin]
-//! pdfcraft-mobile filter IMAGE --out FILE --filter NAME [--turn 0-3]
+//! pdfcraft-mobile filter IMAGE --out FILE --filter NAME [--turn 0-3] [--preview]
 //! pdfcraft-mobile create --out FILE [--page fit|a4|letter] IMAGE...
 //! pdfcraft-mobile sign   FILE --out FILE [--id FILE] [--image FILE]  (request on standard input, signing.rs)
 //! pdfcraft-mobile signature PHOTO --out FILE           (the same)
@@ -245,6 +245,7 @@ fn render(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
         let points = info.pages.get(page).map_or(612.0, |p| p.width.max(1.0));
         let scale = match (width, dpi) {
             (Some(px), None) => px / points,
+            (None, Some(dpi)) if export => export_scale(dpi, info.pages.get(page).map_or((612.0, 792.0), |p| (p.width, p.height))),
             (None, Some(dpi)) => dpi / 72.0,
             _ => return Err(Failure::usage("give one of --width and --dpi")),
         };
@@ -261,17 +262,33 @@ fn render(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
     Ok(json!({ "files": files }))
 }
 
+/// The scale for `dpi`, or for a poster too large to draw that finely the largest that fits. Below
+/// 200 dpi the renderer's refusal stands: that would be a worse picture than was asked for.
+fn export_scale(dpi: f32, (width, height): (f32, f32)) -> f32 {
+    use pdfcraft_render::{MAX_PIXELS, MAX_SIDE};
+    // A little under, because sizes are rounded up to whole pixels.
+    let fits = 0.999 * (MAX_SIDE / width.max(height)).min((MAX_PIXELS / (width * height)).sqrt());
+    (dpi / 72.0).min(fits.max(200.0 / 72.0))
+}
+
 fn encode(pixels: Vec<u8>, width: u32, layout: ChannelLayout, format: Format, quality: u8, dpi: Option<f32>) -> Result<Vec<u8>, Failure> {
     let row = (width as usize).saturating_mul(layout.channels()).max(1);
     let height = u32::try_from(pixels.len() / row).map_err(|e| Failure::new("write", e))?;
     let mut image = Image::from_u8(width, height, layout, pixels).map_err(|e| Failure::new("write", e))?;
     image.meta.dpi = dpi.map(|d| (d.round(), d.round()));
-    let options = EncodeOptions { jpeg_quality: quality, png_compression: PngCompression::Fast, embed_metadata: true, ..Default::default() };
+    // Colour at full resolution: halving it, as photos do, bleeds coloured ink into the paper.
+    let options = EncodeOptions {
+        jpeg_quality: quality,
+        jpeg_chroma_subsampling: false,
+        png_compression: PngCompression::Fast,
+        embed_metadata: true,
+        ..Default::default()
+    };
     craft_image_codecs::encode(&image, format, &options).map_err(|e| Failure::new("write", e))
 }
 
 fn filter_image(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
-    let args = Args::parse(args, &["--out", "--filter", "--turn"], &[])?;
+    let args = Args::parse(args, &["--out", "--filter", "--turn"], &["--preview"])?;
     let out = args.required("--out")?;
     let name = args.required("--filter")?;
     let filter = Filter::parse(name).ok_or_else(|| Failure::usage(format!("unknown filter {name}")))?;
@@ -280,12 +297,12 @@ fn filter_image(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
     let image = craft_image_codecs::decode_with(&read(args.only_operand()?)?, &options).map_err(|e| Failure::new("not-an-image", e))?;
     let width = image.width() as usize;
     let rgb = image.converted(ChannelLayout::Rgb, craft_image_codecs::SampleType::U8).into_owned().into_data();
-    let (mut rgb, width) = filter::rotate(rgb, width, turn);
-    filter::apply(filter, &mut rgb, width);
-    let (pixels, layout) = if filter.is_grey() { (rgb.iter().step_by(3).copied().collect(), ChannelLayout::Gray) } else { (rgb, ChannelLayout::Rgb) };
+    let (rgb, width) = filter::rotate(rgb, width, turn);
+    let filter::Picture { pixels, width, grey } = filter::apply(filter, rgb, width, args.has("--preview"));
+    let layout = if grey { ChannelLayout::Gray } else { ChannelLayout::Rgb };
     let format = if Path::new(out).extension().is_some_and(|e| e == "png") { Format::Png } else { Format::Jpeg };
     let width = u32::try_from(width).map_err(|e| Failure::new("write", e))?;
-    write(out, &encode(pixels, width, layout, format, 90, None)?)?;
+    write(out, &encode(pixels, width, layout, format, 93, None)?)?;
     Ok(json!({ "path": out }))
 }
 
@@ -293,8 +310,9 @@ fn create(args: impl Iterator<Item = String>) -> Result<Value, Failure> {
     let args = Args::parse(args, &["--out", "--page"], &[])?;
     let out = args.required("--out")?;
     let (page, resolution) = match args.get("--page") {
-        // A scan carries no real resolution; 200 dpi makes a full-page photo about paper size.
-        Some("fit") => (ImagePage::Image, ImageResolution::Dpi(200.0)),
+        // A scan carries no real resolution. 300 dpi makes a full-page photo about paper size, and
+        // is what the app exports at, so its pixels come back as they went in.
+        Some("fit") => (ImagePage::Image, ImageResolution::Dpi(300.0)),
         None | Some("a4") => (ImagePage::fixed(A4, true), ImageResolution::Embedded),
         Some("letter") => (ImagePage::fixed(LETTER, true), ImageResolution::Embedded),
         Some(other) => return Err(Failure::usage(format!("unknown page size {other}"))),

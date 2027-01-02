@@ -788,7 +788,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun addPages(pictures: List<Uri>) = task {
         val pages = withContext(Dispatchers.IO) { pictures.map { uri -> draft.newPage { Pictures.toUprightJpeg(context, uri, it) } } }
         if (pages.isEmpty()) return@task
-        scan += pages
+        // Most scans are of paper, which looks best cleaned up; the picture as taken is one tap away.
+        scan += pages.map { it.copy(filter = ScanFilter.Clean) }
         saveDraft()
         leaveViewer()
         screen = Screen.Scan
@@ -840,7 +841,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (!out.isFile) {
             // Finished under another name, so a cancelled one is never mistaken for a picture.
             val partial = File(looks, "${UUID.randomUUID()}.${filter.extension}")
-            core.filter(small, partial, filter, page.quarterTurns)
+            core.filter(small, partial, filter, page.quarterTurns, preview = true)
             partial.renameTo(out)
         }
         out

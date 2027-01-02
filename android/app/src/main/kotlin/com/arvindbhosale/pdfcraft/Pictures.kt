@@ -45,7 +45,7 @@ object Pictures {
             return
         }
         val bitmap = open().use { BitmapFactory.decodeStream(it, null, sampled(longest, LONGEST_SIDE)) } ?: throw IOException("this isn't a picture")
-        write(fit(bitmap, LONGEST_SIDE, degrees), target, 92)
+        write(fit(bitmap, LONGEST_SIDE, degrees), target, 95)
     }
 
     /** Store the picture at `uri` upright, for a signature to be taken from it. What is see-through stays so. */

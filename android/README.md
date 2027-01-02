@@ -29,6 +29,9 @@ drawing, highlighting and erasing, not moving or replacing pictures.
 - `data/Library.kt` keeps each PDF beside a small JSON record with its name, folder, tags and favourite mark. The trash
   is emptied after 30 days.
 - QR codes are read by Google's code scanner, and made or found in a picture with ZXing (Apache-2.0).
+- The looks a scan can have are `apps/pdfcraft-mobile/src/filter.rs`. All but Original even out the light and sharpen;
+  new pages open in Clean. Black & white enlarges small pictures first, so that letters keep smooth edges.
+  Google's scanner lets no app choose its resolution or JPEG quality.
 - `update/` looks at this repository's latest release when the app starts; see Releasing.
 - `backup/` signs in with Google and copies documents to a "PDF Craft backup" folder in the person's Drive. It asks
   for the `drive.file` permission only, so it can see only the files it made. Nothing is ever deleted from Drive:
