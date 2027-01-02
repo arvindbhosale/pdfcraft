@@ -154,6 +154,14 @@ impl SignaturePhoto {
         Ok(Self { rgb: Arc::new(image.into_rgb8()) })
     }
 
+    /// A photo already decoded, as RGB pixels, rows from the top: at most the 4 megapixels and
+    /// [`WORKING_MAX_SIDE`] that a file is scaled down to. Any other size is refused.
+    pub fn from_pixels(width: u32, height: u32, rgb: Vec<u8>) -> Result<Self, ScanError> {
+        let fits = width.max(height) <= WORKING_MAX_SIDE && u64::from(width) * u64::from(height) <= MAX_OUTPUT_PIXELS;
+        let rgb = RgbImage::from_raw(width, height, rgb).filter(|_| fits && width > 0 && height > 0);
+        Ok(Self { rgb: Arc::new(rgb.ok_or(ScanError::Size)?) })
+    }
+
     /// Width and height in pixels.
     pub fn size(&self) -> [u32; 2] {
         [self.rgb.width(), self.rgb.height()]

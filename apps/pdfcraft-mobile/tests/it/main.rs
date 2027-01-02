@@ -163,11 +163,9 @@ fn ink(d: &Dir, pdf: &str, page: usize, place: [f64; 4]) -> usize {
 
 const STROKES: &str = "[[[0.1,0.3],[0.3,0.1],[0.5,0.3],[0.9,0.1]],[[0.2,0.2],[0.8,0.2]]]";
 
-/// A drawing lands where it was put, also on a page shown turned, and only there.
-#[test]
-fn a_drawn_signature_lands_where_it_was_placed() {
-    let d = Dir::new("draw");
-    let (plain, turned, out) = (d.path("plain.pdf"), d.path("turned.pdf"), d.path("out.pdf"));
+/// Two blank pages, and the same ones shown turned.
+fn blank_pages(d: &Dir) -> [String; 2] {
+    let (plain, turned) = (d.path("plain.pdf"), d.path("turned.pdf"));
     let blank = d.path("blank.png");
     let white = Image::from_u8(60, 80, ChannelLayout::Rgb, vec![255; 60 * 80 * 3]).unwrap();
     std::fs::write(&blank, craft_image_codecs::encode(&white, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
@@ -178,8 +176,15 @@ fn a_drawn_signature_lands_where_it_was_placed() {
         doc.update_dict(page, |p| p.set(b"Rotate".to_vec(), pdfcraft_cos::Object::Int(90))).unwrap();
     }
     std::fs::write(&turned, pdfcraft_cos::write_full(&doc, &pdfcraft_cos::SaveOptions::default()).unwrap()).unwrap();
+    [plain, turned]
+}
 
-    for pdf in [&plain, &turned] {
+/// A drawing lands where it was put, also on a page shown turned, and only there.
+#[test]
+fn a_drawn_signature_lands_where_it_was_placed() {
+    let d = Dir::new("draw");
+    let out = d.path("out.pdf");
+    for pdf in &blank_pages(&d) {
         run_with(&["sign", pdf, "--out", &out], &format!(r#"{{"page":1,"place":[0.5,0.7,0.4,0.1],"strokes":{STROKES}}}"#)).unwrap();
         let there = ink(&d, &out, 1, [0.49, 0.69, 0.91, 0.81]);
         assert!(there > 20, "{pdf}: only {there} dark pixels");
@@ -187,6 +192,89 @@ fn a_drawn_signature_lands_where_it_was_placed() {
         assert_eq!(ink(&d, &out, 0, [0.0, 0.0, 1.0, 1.0]), 0, "{pdf}: ink on the other page");
         assert_eq!(run(&["info", &out]).unwrap()["signatures"].as_array().unwrap().len(), 0, "ink is no digital signature");
     }
+}
+
+/// A signature on paper: a slanted blue line with a thick left end, in light that falls off to one side.
+/// With `clear` there is no paper, as in a picture cut out before.
+fn signed_paper(d: &Dir, name: &str, clear: bool) -> String {
+    let (w, h) = (600u32, 800u32);
+    let pixel = |i: u32| {
+        let (x, y) = (i % w, i / w);
+        let line = (150..450).contains(&x) && (y + x / 5).abs_diff(480) < if x < 200 { 12 } else { 4 };
+        let paper = (230 - x / 8) as u8;
+        match (line, clear) {
+            (true, _) => [30, 40, 130, 255],
+            (false, true) => [0; 4],
+            (false, false) => [paper, paper, paper - 15, 255],
+        }
+    };
+    let picture = Image::from_u8(w, h, ChannelLayout::Rgba, (0..w * h).flat_map(pixel).collect()).unwrap();
+    let path = d.path(name);
+    std::fs::write(&path, craft_image_codecs::encode(&picture, Format::Png, &EncodeOptions::default()).unwrap()).unwrap();
+    path
+}
+
+/// The paper goes and the ink stays, in its own colour; the person can frame, turn or keep the picture.
+#[test]
+fn a_signature_is_taken_from_a_photo() {
+    let d = Dir::new("photo");
+    let out = d.path("signature.png");
+    for clear in [false, true] {
+        let photo = signed_paper(&d, "photo.png", clear);
+        let found = run_with(&["signature", &photo, "--out", &out], "{}").unwrap();
+        let picture = image(&out).to_rgba8();
+        let (width, height) = (found["width"].as_u64().unwrap() as usize, found["height"].as_u64().unwrap() as usize);
+        assert!(width > 250 && width < 400 && height < 200, "trimmed to the ink: {found}");
+        let pixels = picture.as_chunks::<4>().0;
+        assert_eq!(pixels[0][3], 0, "the paper is clear");
+        let solid: Vec<_> = pixels.iter().filter(|p| p[3] > 200).collect();
+        assert!(solid.len() > 1000 && solid.iter().all(|p| p[2] > p[0] + 50), "blue ink, {} pixels", solid.len());
+
+        // Turned by hand, the same signature stands up.
+        let turned = run_with(&["signature", &photo, "--out", &out], r#"{"turn":1,"frame":[0,0,1,1]}"#).unwrap();
+        assert!(turned["height"].as_u64() > turned["width"].as_u64(), "{turned}");
+
+        let kept = run_with(&["signature", &photo, "--out", &out], r#"{"keep":true,"frame":[0,0,0.5,0.5]}"#).unwrap();
+        assert_eq!((kept["width"].as_u64(), kept["height"].as_u64()), (Some(300), Some(400)));
+        assert_eq!(image(&out).to_rgba8()[3], if clear { 0 } else { 255 });
+    }
+    let nothing = d.path("nothing.png");
+    let none = run_with(&["signature", &signed_paper(&d, "photo.png", false), "--out", &nothing], r#"{"frame":[0,0,1,0.2]}"#).unwrap();
+    assert!(none["path"].is_null() && none["frame"].is_array() && !Path::new(&nothing).exists());
+}
+
+/// A picture of a signature goes where a drawing would, the right way up, and into a digital signature.
+#[test]
+fn a_photographed_signature_lands_where_it_was_placed() {
+    let d = Dir::new("picture");
+    let (out, mark, id) = (d.path("out.pdf"), d.path("signature.png"), d.path("me.p12"));
+    run_with(&["signature", &signed_paper(&d, "photo.png", false), "--out", &mark], "{}").unwrap();
+    for pdf in &blank_pages(&d) {
+        let request = r#"{"page":1,"place":[0.2,0.6,0.6,0.2],"color":[0,0,0]}"#;
+        run_with(&["sign", pdf, "--out", &out, "--image", &mark], request).unwrap();
+        let there = ink(&d, &out, 1, [0.19, 0.59, 0.81, 0.81]);
+        assert!(there > 100, "{pdf}: only {there} dark pixels");
+        assert_eq!(ink(&d, &out, 1, [0.0, 0.0, 1.0, 1.0]), there, "{pdf}: ink outside its place");
+        assert_eq!(ink(&d, &out, 0, [0.0, 0.0, 1.0, 1.0]), 0, "{pdf}: ink on the other page");
+        // Its thick end is on the left, and that end is the lower one.
+        let (left, right) = (ink(&d, &out, 1, [0.19, 0.7, 0.5, 0.81]), ink(&d, &out, 1, [0.5, 0.7, 0.81, 0.81]));
+        assert!(left > right * 2, "{pdf}: {left} dark pixels at the lower left, {right} at the lower right");
+    }
+    run_with(&["new-id", "--out", &id], r#"{"name":"Asha Rao","idPassword":"long enough"}"#).unwrap();
+    let request = r#"{"page":0,"place":[0.2,0.6,0.6,0.2],"color":[0,0,0],"idPassword":"long enough"}"#;
+    run_with(&["sign", &d.path("plain.pdf"), "--out", &out, "--image", &mark, "--id", &id], request).unwrap();
+    assert!(ink(&d, &out, 0, [0.2, 0.6, 0.5, 0.8]) > 50, "the picture is in the digital signature");
+    assert_eq!(run(&["info", &out]).unwrap()["signatures"][0]["intact"], true);
+}
+
+#[test]
+fn a_drawn_signature_takes_a_colour() {
+    let d = Dir::new("colour");
+    let ([plain, _], out) = (blank_pages(&d), d.path("out.pdf"));
+    run_with(&["sign", &plain, "--out", &out], r#"{"page":0,"place":[0.1,0.4,0.8,0.2],"strokes":[[[0.1,0.1],[0.9,0.1]]],"color":[0.1,0.3,0.8]}"#)
+        .unwrap();
+    let [r, _, b] = colour_at(&d, &out, 0.5, 0.5);
+    assert!(b > r + 100, "blue ink, not {r} {b}");
 }
 
 #[test]

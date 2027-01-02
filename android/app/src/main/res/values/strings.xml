@@ -99,6 +99,8 @@
     <!-- Tools -->
     <string name="pdf_tools">PDF tools</string>
     <string name="tool_edit">Edit PDF</string>
+    <string name="tool_sign">Sign PDF</string>
+    <string name="tool_sign_text">Draw your signature, import it from a photo or type it, and put it on a page.</string>
     <string name="tool_edit_text">Change or add text, draw, highlight and erase.</string>
     <string name="edit_text">Edit text</string>
     <string name="edit_text_hint">Tap a text in a frame to change it. Use two fingers to zoom.</string>
@@ -256,13 +258,34 @@
 
     <!-- Signing -->
     <string name="sign">Sign</string>
-    <string name="sign_drawn">Drawn signature</string>
+    <string name="sign_drawn">Signature</string>
     <string name="sign_digital">Digital signature</string>
-    <string name="sign_drawn_text">Your handwriting on the page, like ink on paper. Drag it into place. A signed copy is saved; the original stays as it is.</string>
+    <string name="sign_drawn_text">Your signature on the page, like ink on paper. Drag it into place. A signed copy is saved; the original stays as it is.</string>
     <string name="sign_digital_text">Locked with your certificate, so later changes to the document show. Drag it into place. A signed copy is saved; the original stays as it is.</string>
-    <string name="sign_only_digital">This document is digitally signed. Drawing on it would break that signature, so only another digital signature can be added.</string>
+    <string name="sign_only_digital">This document is digitally signed. Putting ink on it would break that signature, so only another digital signature can be added.</string>
     <string name="draw_signature">Draw signature</string>
-    <string name="draw_again">Draw again</string>
+    <string name="add_signature">Add a signature</string>
+    <string name="signature_draw">Draw</string>
+    <string name="signature_import">From gallery</string>
+    <string name="signature_photo">Take photo</string>
+    <string name="signature_type">Type</string>
+    <string name="signature_number">Saved signature %1$d</string>
+    <string name="own_colour">Original colour</string>
+    <string name="remove_signature">Remove this signature</string>
+    <string name="remove_signature_title">Remove this signature?</string>
+    <string name="remove_signature_text">It is deleted from this phone. Documents already signed with it stay as they are.</string>
+    <string name="type_signature">Type signature</string>
+    <string name="your_name">Your name</string>
+    <string name="style_number">Style %1$d</string>
+    <string name="import_signature">Import signature</string>
+    <string name="import_signature_text">Drag the corners so that the frame holds only the signature. The result is shown below.</string>
+    <string name="turn_photo">Turn the photo</string>
+    <string name="signature_frame">Photo with a frame around the signature. Drag the frame, or use the whole photo.</string>
+    <string name="signature_result">The signature as it will be used</string>
+    <string name="no_ink">No signature was found in the frame. Move the frame, or show fainter ink.</string>
+    <string name="remove_paper">Remove the paper behind it</string>
+    <string name="faint_ink">Faint ink</string>
+    <string name="whole_photo">Use the whole photo</string>
     <string name="draw_here">Draw your signature here with a finger</string>
     <string name="clear">Clear</string>
     <string name="use_signature">Use</string>

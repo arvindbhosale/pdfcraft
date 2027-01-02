@@ -10,7 +10,8 @@
 //!                        [--format jpeg|png] [--quality 1-100] [--export] [--password-stdin]
 //! pdfcraft-mobile filter IMAGE --out FILE --filter NAME [--turn 0-3]
 //! pdfcraft-mobile create --out FILE [--page fit|a4|letter] IMAGE...
-//! pdfcraft-mobile sign   FILE --out FILE [--id FILE]   (request on standard input, signing.rs)
+//! pdfcraft-mobile sign   FILE --out FILE [--id FILE] [--image FILE]  (request on standard input, signing.rs)
+//! pdfcraft-mobile signature PHOTO --out FILE           (the same)
 //! pdfcraft-mobile new-id --out FILE                    (the same)
 //! pdfcraft-mobile show-id FILE                         (the same)
 //! pdfcraft-mobile merge  --out FILE PDF...             (request on standard input, tools.rs)
@@ -321,6 +322,7 @@ fn run() -> Result<Value, Failure> {
         Some("filter") => filter_image(args),
         Some("create") => create(args),
         Some("sign") => signing::sign_document(args),
+        Some("signature") => signing::signature(args),
         Some("new-id") => signing::new_id(args),
         Some("show-id") => signing::show_id(args),
         Some("merge") => tools::merge(args),
@@ -332,7 +334,7 @@ fn run() -> Result<Value, Failure> {
         Some("text") => edit::text(args),
         Some("edit") => edit::edit(args),
         _ => Err(Failure::usage(
-            "the commands are info, render, filter, create, sign, new-id, show-id, merge, split, pages, compress, protect, unprotect, text and edit",
+            "the commands are info, render, filter, create, sign, signature, new-id, show-id, merge, split, pages, compress, protect, unprotect, text and edit",
         )),
     }
 }

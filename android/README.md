@@ -16,7 +16,8 @@ drawing, highlighting and erasing, not moving or replacing pictures.
   because the workspace forbids `unsafe`, and a PDF that crashes the core doesn't take the app with it.
 - Scanning uses Google's ML Kit document scanner (edge detection, cropping, its own touch-up). Phones without it get
   the camera app or the gallery instead.
-- Signing is the desktop engine's (`apps/pdfcraft-mobile/src/signing.rs`): a drawn signature goes on the page as ink, a
+- Signing is the desktop engine's (`apps/pdfcraft-mobile/src/signing.rs`): a signature that is drawn, typed or taken from a
+  photo (`signature` cuts it out of the paper) goes on the page as ink, and can be kept for later; a
   digital one is made with a certificate the person creates in the app or brings as a .p12 file. The certificate file
   stays in the app's private storage, locked with its password, which is asked for each time and never stored. A
   signed copy is a new document. Certificates on USB tokens or smart cards don't work.

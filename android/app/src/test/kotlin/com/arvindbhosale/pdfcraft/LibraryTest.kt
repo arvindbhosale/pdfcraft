@@ -11,6 +11,7 @@ import com.arvindbhosale.pdfcraft.data.Place
 import com.arvindbhosale.pdfcraft.data.PlacedPage
 import com.arvindbhosale.pdfcraft.data.ScanDraft
 import com.arvindbhosale.pdfcraft.data.Shelf
+import com.arvindbhosale.pdfcraft.data.Signature
 import com.arvindbhosale.pdfcraft.data.SignatureStore
 import com.arvindbhosale.pdfcraft.data.SortOrder
 import java.io.File
@@ -173,16 +174,28 @@ class LibraryTest {
     }
 
     @Test
-    fun `the signature and certificate are kept, and a removed certificate is gone`() {
+    fun `signatures and the certificate are kept, and a removed certificate is gone`() {
         val folder = File(temporary.root, "signature")
         val drawing = Drawing(listOf(listOf(InkPoint(0.1f, 0.2f), InkPoint(0.9f, 0.4f)), listOf(InkPoint(0.5f, 0.5f))))
         val certificate = Certificate("Asha Rao", 1_900_000_000)
+        // An earlier version kept one drawing, in a file of its own.
+        folder.mkdirs()
+        File(folder, "drawing.json").writeText(drawing.toJson().toString())
+        assertEquals(drawing, SignatureStore(folder).signatures().chosen?.drawing)
+        val blue = 0xFF1A4FC4.toInt()
         SignatureStore(folder).run {
-            save(drawing)
+            val (photo, old) = listOf("photo", "old").map { id -> Signature(id, null, picture(id).apply { writeText(id) }, 2.5f, null) }
+            save(signatures().with(old).with(photo).colored("first", blue))
+            save(signatures().without("old"))
+            assertFalse(picture("old").exists())
             save(certificate, temporary.newFile().apply { writeText("locked") })
         }
         val store = SignatureStore(folder)
-        assertEquals(drawing, store.drawing())
+        val kept = store.signatures()
+        assertEquals(listOf("photo", "first"), kept.all.map { it.id })
+        assertEquals(Signature("photo", null, store.picture("photo"), 2.5f, null), kept.chosen)
+        assertEquals(drawing to blue, kept.all.last().let { it.drawing to it.color })
+        assertEquals("first", kept.without("photo").chosenId)
         assertEquals(certificate, store.certificate())
         store.deleteCertificate()
         assertEquals(null, SignatureStore(folder).certificate())

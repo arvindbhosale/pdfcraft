@@ -55,6 +55,7 @@ import com.arvindbhosale.pdfcraft.ui.EditScreen
 import com.arvindbhosale.pdfcraft.ui.HomeActions
 import com.arvindbhosale.pdfcraft.ui.HomeScreen
 import com.arvindbhosale.pdfcraft.ui.HomeState
+import com.arvindbhosale.pdfcraft.ui.ImportActions
 import com.arvindbhosale.pdfcraft.ui.PdfCraftTheme
 import com.arvindbhosale.pdfcraft.ui.ScanActions
 import com.arvindbhosale.pdfcraft.ui.ScanScreen
@@ -64,6 +65,7 @@ import com.arvindbhosale.pdfcraft.ui.ScannedDialog
 import com.arvindbhosale.pdfcraft.ui.ShareChoice
 import com.arvindbhosale.pdfcraft.ui.SignActions
 import com.arvindbhosale.pdfcraft.ui.SignScreen
+import com.arvindbhosale.pdfcraft.ui.SignatureImportScreen
 import com.arvindbhosale.pdfcraft.ui.ToolActions
 import com.arvindbhosale.pdfcraft.ui.ToolScreen
 import com.arvindbhosale.pdfcraft.ui.ViewerActions
@@ -89,6 +91,9 @@ class MainActivity : ComponentActivity() {
     /** Google's scanner can't run on this phone: offer the plain camera and the gallery. */
     private var plainCapture by mutableStateOf(false)
     private var photo: File? = null
+
+    /** The photo being taken is of a signature, not a page. */
+    private var photoOfSignature = false
     private var copySource: File? = null
 
     private val scanner = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -99,11 +104,12 @@ class MainActivity : ComponentActivity() {
     private val camera = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         val file = photo
         photo = null
-        if (taken && file != null) model.addPages(listOf(Uri.fromFile(file)))
+        if (taken && file != null) Uri.fromFile(file).let { if (photoOfSignature) model.importSignature(it) else model.addPages(listOf(it)) }
     }
     private val gallery = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) model.addPages(it) }
     private val importFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) model.importFiles(it) }
     private val qrPicture = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(model::readQr) }
+    private val signaturePicture = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(model::importSignature) }
     private val saveCopy = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { target ->
         val source = copySource
         copySource = null
@@ -123,6 +129,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // The app may have been ended while the camera or a file chooser was in front.
         photo = savedInstanceState?.getString(PHOTO)?.let(::File)
+        photoOfSignature = savedInstanceState?.getBoolean(PHOTO_OF_SIGNATURE) == true
         copySource = savedInstanceState?.getString(COPY)?.let(::File)
         model.account = account
         if (savedInstanceState == null) receive(intent)
@@ -132,6 +139,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PHOTO, photo?.path)
+        outState.putBoolean(PHOTO_OF_SIGNATURE, photoOfSignature)
         outState.putString(COPY, copySource?.path)
     }
 
@@ -198,7 +206,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun takePhoto() {
+    private fun takePhoto(signature: Boolean) {
+        photoOfSignature = signature
         val file = File(cacheDir, "camera/${System.currentTimeMillis()}.jpg").apply { parentFile?.mkdirs() }
         photo = file
         try {
@@ -249,14 +258,15 @@ class MainActivity : ComponentActivity() {
         // Keeps the library's place while a document or a tool is open.
         val places = rememberSaveableStateHolder()
         Box(Modifier.fillMaxSize()) {
-            when (val screen = model.screen) {
+            val import = model.signatureImport
+            if (import != null) ImportSignature(import) else when (val screen = model.screen) {
                 Screen.Home -> places.SaveableStateProvider("home") { Home() }
                 Screen.Scan -> Scan()
                 Screen.Backup -> Backup()
                 is Screen.Viewer -> Viewer(screen.document)
-                is Screen.Sign -> Sign(screen.document, screen.page)
                 is Screen.Choose -> Choose(screen.tool)
-                is Screen.UseTool -> UseTool(screen)
+                // Where the signature was put outlasts importing another.
+                is Screen.UseTool -> if (screen.tool != Tool.Sign) UseTool(screen) else places.SaveableStateProvider("sign ${screen.document.cache.name} ${screen.page}") { UseTool(screen) }
                 Screen.CreateQr -> {
                     BackHandler(onBack = model::goHome)
                     QrScreen(share = { model.shareQr(it) }, back = model::goHome)
@@ -298,7 +308,7 @@ class MainActivity : ComponentActivity() {
             text = { Text(stringResource(R.string.scanner_unavailable_text)) },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
-                    TextButton(onClick = { choose(::takePhoto) }) { Text(stringResource(R.string.take_photo)) }
+                    TextButton(onClick = { choose { takePhoto(signature = false) } }) { Text(stringResource(R.string.take_photo)) }
                     TextButton(onClick = { choose { gallery.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) } }) { Text(stringResource(R.string.choose_pictures)) }
                     TextButton(onClick = { plainCapture = false }) { Text(stringResource(R.string.cancel)) }
                 }
@@ -359,6 +369,7 @@ class MainActivity : ComponentActivity() {
         val document = screen.document
         val info = document.info
         if (screen.tool == Tool.Edit && info != null && info.pages.isNotEmpty()) return Edit(screen, info)
+        if (screen.tool == Tool.Sign && info != null && info.pages.isNotEmpty()) return Sign(screen, info)
         BackHandler { model.leaveTool(screen) }
         ToolScreen(
             screen.tool, document.name, remember(document) { document.file.length() }, document.info, document.asksPassword, document.passwordWrong, model.busy,
@@ -440,7 +451,6 @@ class MainActivity : ComponentActivity() {
                     share = { share(document.file, document.name, it, document.password) },
                     saveCopy = { copyOut(document.file, document.name) },
                     addToLibrary = if (document.library == null) ({ model.addToLibrary(document) }) else null,
-                    sign = { model.startSigning(document, it) },
                     tool = { tool, page -> model.startTool(tool, document, page) },
                     submitPassword = { model.submitPassword(document, it) },
                     page = { page, width -> model.page(document, page, width).toImage() },
@@ -450,20 +460,28 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Sign(document: OpenDocument, page: Int) {
-        val info = document.info ?: return
-        BackHandler { model.stopSigning(document) }
+    private fun Sign(screen: Screen.UseTool, info: PdfInfo) {
+        val document = screen.document
+        BackHandler { model.leaveTool(screen) }
         SignScreen(
-            info.pages, page, info.signatures.isNotEmpty(), model.drawing, model.certificate, model.busy,
-            remember(document) {
+            info.pages, screen.page, info.signatures.isNotEmpty(), model.signatures, model.certificate, model.busy,
+            remember(screen) {
                 SignActions(
-                    back = { model.stopSigning(document) },
-                    saveDrawing = model::saveDrawing,
+                    back = { model.leaveTool(screen) },
+                    addDrawing = model::addSignature,
+                    photograph = { takePhoto(signature = true) },
+                    choosePicture = { signaturePicture.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                    typed = { text, style -> model.typedName(text, style).asImageBitmap() },
+                    addTyped = { text, style -> model.addTypedSignature(text, style) },
+                    choose = model::chooseSignature,
+                    color = model::colorSignature,
+                    remove = model::removeSignature,
+                    picture = { it.picture.toImage() },
                     createCertificate = { name, password -> model.createCertificate(name, password) },
                     importCertificate = { openCertificate.launch(arrayOf("*/*")) },
                     exportCertificate = { saveCertificate.launch("${model.certificate?.name?.let(Library::cleanName) ?: "certificate"}.p12") },
                     removeCertificate = model::removeCertificate,
-                    sign = { on, place, drawing, password -> model.sign(document, on, place, drawing, password) },
+                    sign = { on, place, signature, password -> model.sign(document, on, place, signature, password) },
                     page = { on, width -> model.page(document, on, width).toImage() },
                 )
             },
@@ -477,6 +495,23 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+    }
+
+    @Composable
+    private fun ImportSignature(from: SignatureImport) {
+        BackHandler { model.endImport(from) }
+        SignatureImportScreen(
+            model.busy,
+            remember(from) {
+                ImportActions(
+                    photo = { turn -> withContext(Dispatchers.IO) { Pictures.turned(from.photo, turn, 1200)?.asImageBitmap() } },
+                    cut = { turn, frame, strength, keep -> model.cutSignature(from, turn, frame, strength, keep) },
+                    picture = { it.picture.toImage() },
+                    use = { cut, keep -> model.useImported(from, cut, keep) },
+                    cancel = { model.endImport(from) },
+                )
+            },
+        )
     }
 
     @Composable
@@ -499,6 +534,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val PHOTO = "photo"
+        const val PHOTO_OF_SIGNATURE = "photoOfSignature"
         const val COPY = "copySource"
     }
 }

@@ -120,7 +120,8 @@ private enum class Mode(@param:StringRes val title: Int, @param:StringRes val hi
     Erase(R.string.edit_erase, R.string.edit_erase_hint, Icons.Default.AutoFixNormal),
 }
 
-private val INKS = listOf(
+/** The last, white, is for writing on dark pictures. */
+internal val INKS = listOf(
     0xFF000000.toInt() to R.string.colour_black, 0xFF1A4FC4.toInt() to R.string.colour_blue, 0xFFC62828.toInt() to R.string.colour_red, 0xFF1B7A33.toInt() to R.string.colour_green,
     0xFFFFFFFF.toInt() to R.string.colour_white,
 )
@@ -251,7 +252,7 @@ private fun LineChoices(colours: List<Pair<Int, Int>>, colour: Int, onColour: (I
 }
 
 @Composable
-private fun Colours(colours: List<Pair<Int, Int>>, chosen: Int, onChoose: (Int) -> Unit) {
+internal fun Colours(colours: List<Pair<Int, Int>>, chosen: Int?, onChoose: (Int) -> Unit) {
     Row {
         for ((colour, name) in colours) {
             val label = stringResource(name)
