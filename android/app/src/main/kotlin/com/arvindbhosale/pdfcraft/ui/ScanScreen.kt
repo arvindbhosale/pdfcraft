@@ -68,7 +68,7 @@ class ScanActions(
     val preview: suspend (ScanPage, ScanFilter, Int) -> ImageBitmap?,
 )
 
-private const val PREVIEW_SIDE = 1400
+private const val PREVIEW_SIDE = 2000
 private const val SAMPLE_SIDE = 240
 
 @Composable
@@ -77,10 +77,14 @@ private fun filterName(filter: ScanFilter) = stringResource(
         ScanFilter.Original -> R.string.filter_original
         ScanFilter.Clean -> R.string.filter_clean
         ScanFilter.Vivid -> R.string.filter_vivid
+        ScanFilter.SharpBlack -> R.string.filter_sharp_black
+        ScanFilter.SoftTone -> R.string.filter_soft
         ScanFilter.Vibrant -> R.string.filter_vibrant
         ScanFilter.Contrast -> R.string.filter_contrast
         ScanFilter.Brighten -> R.string.filter_brighten
+        ScanFilter.FaintText -> R.string.filter_faint
         ScanFilter.Greyscale -> R.string.filter_greyscale
+        ScanFilter.ContrastBw -> R.string.filter_contrast_bw
         ScanFilter.BlackWhite -> R.string.filter_bw
     },
 )
@@ -189,7 +193,7 @@ private fun Looks(page: ScanPage, actions: ScanActions, choose: (ScanFilter) -> 
             ) {
                 Sample(picture, chosen, Modifier.fillMaxWidth().height(76.dp))
                 Text(
-                    filterName(filter), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1,
+                    filterName(filter), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 2,
                     color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(top = 4.dp),
                 )

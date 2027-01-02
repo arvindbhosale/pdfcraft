@@ -85,18 +85,38 @@ fn a_scan_becomes_a_pdf_whose_pages_follow_the_photos_and_export_as_pictures() {
 }
 
 #[test]
-fn a_filter_keeps_the_picture_size_and_a_turn_swaps_its_sides() {
+fn a_filter_keeps_the_picture_shape_and_a_turn_swaps_its_sides() {
     let d = Dir::new("filter");
     let photo = d.photo("in.jpg", 300, 400);
     let (vivid, bw) = (d.path("vivid.jpg"), d.path("bw.png"));
     run(&["filter", &photo, "--out", &vivid, "--filter", "vivid"]).unwrap();
     assert_eq!(image(&vivid).dimensions(), (300, 400));
+    run(&["filter", &photo, "--out", &bw, "--filter", "bw", "--turn", "1", "--preview"]).unwrap();
+    assert_eq!(image(&bw).dimensions(), (400, 300));
+    // Kept, it is larger: letters in two tones need the pixels.
     run(&["filter", &photo, "--out", &bw, "--filter", "bw", "--turn", "1"]).unwrap();
     let bw_image = image(&bw);
-    assert_eq!(bw_image.dimensions(), (400, 300));
+    assert!(bw_image.width() > 400 && bw_image.width() * 3 == bw_image.height() * 4);
     assert!(bw_image.to_rgba8().as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3] || p[..3] == [255; 3]));
     // Both kinds of output go into one document.
     assert_eq!(run(&["create", "--out", &d.path("both.pdf"), &vivid, &bw]).unwrap()["pages"], 2);
+}
+
+#[test]
+fn a_poster_is_exported_as_finely_as_it_fits() {
+    let d = Dir::new("poster");
+    let (photo, pdf) = (d.photo("in.jpg", 300, 400), d.path("poster.pdf"));
+    // A page 300 dpi would make about 9900 pixels high, as the desktop app makes from a large photo.
+    let images = [("in.jpg".to_owned(), std::fs::read(&photo).unwrap())];
+    let doc = pdfcraft_create::from_images_with(
+        &images,
+        pdfcraft_create::ImageResolution::Embedded,
+        pdfcraft_create::ImagePage::fixed((1684.0, 2384.0), true),
+    )
+    .unwrap();
+    std::fs::write(&pdf, pdfcraft_cos::write_full(&doc, &pdfcraft_cos::SaveOptions::default()).unwrap()).unwrap();
+    let out = run(&["render", &pdf, "--out", &d.path("page-"), "--dpi", "300", "--export"]).unwrap();
+    assert!(out["files"][0]["height"].as_u64().unwrap() * 72 >= 2384 * 200, "finer than the 200 dpi floor: {out}");
 }
 
 #[test]

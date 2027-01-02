@@ -120,6 +120,8 @@ class ScanFlowTest {
         val pictures = listOf(photo("a.jpg", 1500, 2000), photo("b.jpg", 1500, 2000))
         rule.runOnUiThread { model.addPages(pictures.map(Uri::fromFile)) }
         rule.waitUntilExactlyOneExists(hasContentDescription("Page 1 of 2"), WAIT)
+        // The opening look, and then others.
+        assertTrue(model.scan.all { it.filter == ScanFilter.Clean })
         rule.onNodeWithText("Vivid").performClick()
         rule.waitUntil(WAIT) { model.scan.first().filter == ScanFilter.Vivid }
         rule.waitForIdle()

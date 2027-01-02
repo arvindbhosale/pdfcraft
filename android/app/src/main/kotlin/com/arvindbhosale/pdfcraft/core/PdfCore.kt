@@ -46,10 +46,14 @@ enum class ScanFilter(val argument: String) {
     Original("original"),
     Clean("clean"),
     Vivid("vivid"),
+    SharpBlack("sharp-black"),
+    SoftTone("soft"),
     Vibrant("vibrant"),
     Contrast("contrast"),
     Brighten("brighten"),
+    FaintText("faint"),
     Greyscale("greyscale"),
+    ContrastBw("contrast-bw"),
     BlackWhite("bw");
 
     /** Black and white has hard edges, which JPEG would smear. */
@@ -95,7 +99,7 @@ class PdfCore(private val program: File) {
             run(
                 listOf(
                     "render", pdf.path, "--out", File(folder, "export-").path, "--pages", "${pages.first}-${pages.last}",
-                    "--dpi", "200", "--format", format.argument, "--export",
+                    "--dpi", "300", "--quality", "93", "--format", format.argument, "--export",
                 ),
                 password,
             ),
@@ -107,8 +111,10 @@ class PdfCore(private val program: File) {
         }
     }
 
-    suspend fun filter(image: File, out: File, filter: ScanFilter, quarterTurns: Int) {
-        run(listOf("filter", image.path, "--out", out.path, "--filter", filter.argument, "--turn", "${quarterTurns.mod(4)}"))
+    /** `preview` keeps black and white at the picture's size, smoothed as a screen would show it. */
+    suspend fun filter(image: File, out: File, filter: ScanFilter, quarterTurns: Int, preview: Boolean = false) {
+        val arguments = listOf("filter", image.path, "--out", out.path, "--filter", filter.argument, "--turn", "${quarterTurns.mod(4)}")
+        run(if (preview) arguments + "--preview" else arguments)
     }
 
     suspend fun createPdf(images: List<File>, out: File, paper: PaperSize) {
